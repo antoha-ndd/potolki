@@ -1,0 +1,823 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Априори · Замер потолков — целевой интерфейс</title>
+<style>
+  :root{
+    --bg:#F2F3F1; --surface:#FFF; --sv:#E8EAE6; --outline:#C9CDC7;
+    --on:#1A1D1B; --onv:#575E58; --pri:#0E6E7A; --onpri:#FFF;
+    --pc:#CFE7E9; --onpc:#00343A; --err:#B3261E;
+    --paper:#FAFBFA; --grid:#E7ECEA; --gridm:#D7E0DC; --ink:#12373D;
+    --diag:#62639A; --seam:#AB5B29; --obj:#376998; --focus:#B64E2E;
+    --space-s:8px; --space-m:12px; --space-l:16px;
+    --r-s:8px; --r-m:12px; --r-l:20px;
+    --font:'Inter',system-ui,-apple-system,'Segoe UI',Roboto,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0}
+  body{background:var(--bg);color:var(--on);font-family:var(--font);
+    font-size:15px;line-height:22px;padding:40px 24px 80px;
+    -webkit-font-smoothing:antialiased}
+  .wrap{max-width:1320px;margin:0 auto}
+  h1{font-size:26px;line-height:32px;font-weight:600;letter-spacing:-.3px;margin-bottom:6px}
+  h2{font-size:19px;line-height:26px;font-weight:600;margin:52px 0 6px}
+  h2 .num{color:var(--pri);font-variant-numeric:tabular-nums;margin-right:10px}
+  .lede{color:var(--onv);margin-bottom:8px;max-width:760px}
+  .note{color:var(--onv);font-size:13px;line-height:18px;margin:6px 0 18px;max-width:860px}
+  .note b{color:var(--on);font-weight:600}
+
+  /* ---------- device frames ---------- */
+  .devices{display:flex;flex-wrap:wrap;gap:34px;align-items:flex-start;margin-top:18px}
+  .dev{position:relative}
+  .dev-cap{font-size:12px;line-height:16px;letter-spacing:.6px;text-transform:uppercase;
+    color:var(--onv);font-weight:500;margin-bottom:8px}
+  .screen{background:var(--bg);border:1px solid var(--outline);border-radius:8px;
+    overflow:hidden;position:relative;box-shadow:0 1px 0 rgba(0,0,0,.03)}
+  .tab-land{width:660px;height:412px}
+  .tab-port{width:380px;height:520px}
+  .phone{width:300px;height:560px}
+
+  /* ---------- shared bits ---------- */
+  .row{display:flex;align-items:center}
+  .grow{flex:1;min-width:0}
+  .tnum{font-variant-numeric:tabular-nums}
+  .cap{font-size:12px;line-height:16px;color:var(--onv);letter-spacing:.1px}
+  .lbl{font-size:11px;line-height:16px;color:var(--onv);letter-spacing:.6px;
+    text-transform:uppercase;font-weight:500}
+  .ttl{font-size:17px;line-height:24px;font-weight:600}
+  .head{font-size:22px;line-height:28px;font-weight:600;letter-spacing:-.2px}
+  .big{font-size:34px;line-height:40px;font-weight:600;letter-spacing:-.4px;
+    font-variant-numeric:tabular-nums}
+  .pill{display:inline-flex;align-items:center;border-radius:12px;
+    padding:3px 10px;font-size:12px;line-height:16px;font-weight:500;white-space:nowrap}
+  .ico{width:24px;height:24px;display:block;flex:none}
+  .btn-pri{background:var(--pri);color:var(--onpri);border:none;border-radius:var(--r-s);
+    font-family:var(--font);font-size:15px;font-weight:500;height:44px;padding:0 18px;
+    cursor:default;display:inline-flex;align-items:center;gap:8px;justify-content:center}
+  .field{display:flex;align-items:center;gap:8px;height:44px;padding:0 12px;
+    border:1px solid var(--outline);border-radius:var(--r-s);background:var(--surface);
+    color:var(--onv);font-size:14px}
+  .chip{display:inline-flex;align-items:center;height:32px;padding:0 12px;border-radius:16px;
+    border:1px solid var(--outline);background:transparent;color:var(--onv);
+    font-size:13px;font-weight:500;white-space:nowrap}
+  .chip.on{background:var(--pc);border-color:var(--pc);color:var(--onpc)}
+  .divider{height:1px;background:var(--outline)}
+
+  /* status pills */
+  .st-new{background:#E4E8E5;color:#3F4744}
+  .st-surv{background:#D8E7F5;color:#1B4E7A}
+  .st-calc{background:#E6DEF6;color:#4A3573}
+  .st-contract{background:#CFE7E9;color:#00565F}
+  .st-mount{background:#FAE3CB;color:#7A3E06}
+  .st-done{background:#D8EDDD;color:#1E5233}
+  .st-cancel{background:#F7DAD7;color:#8A1F1A}
+
+  /* ================= ORDERS ================= */
+  .orders{display:flex;flex-direction:column;height:100%}
+  .orders-top{padding:12px 16px 0}
+  .orders-top .row:first-child{margin-bottom:10px}
+  .search-row{display:flex;gap:8px;margin-bottom:10px}
+  .chips{display:flex;gap:6px;padding:0 16px 10px;overflow:hidden}
+  table.tbl{width:100%;border-collapse:collapse}
+  table.tbl th{background:var(--sv);text-align:left;padding:6px 10px;
+    font-size:11px;letter-spacing:.6px;text-transform:uppercase;
+    color:var(--onv);font-weight:500}
+  table.tbl td{padding:0 10px;height:52px;border-bottom:1px solid var(--outline);
+    font-size:14px;font-variant-numeric:tabular-nums;white-space:nowrap;
+    overflow:hidden;text-overflow:ellipsis;max-width:0}
+  table.tbl tr.sel td{background:#F4F8F8}
+  .fab{position:absolute;right:16px;bottom:16px;background:var(--pri);color:#fff;
+    height:48px;padding:0 20px;border-radius:24px;display:inline-flex;align-items:center;
+    gap:8px;font-weight:500;font-size:15px;box-shadow:0 2px 6px rgba(14,110,122,.24)}
+
+  /* ================= ORDER ================= */
+  .order{display:flex;flex-direction:column;height:100%}
+  .order-hdr{display:flex;align-items:center;gap:10px;padding:12px 16px;
+    border-bottom:1px solid var(--outline)}
+  .order-body{display:flex;flex:1;min-height:0}
+  .panel-l{width:56%;border-right:1px solid var(--outline);display:flex;
+    flex-direction:column;min-height:0;background:var(--surface)}
+  .panel-r{flex:1;overflow:hidden;background:var(--surface)}
+  .panel-hdr{display:flex;align-items:center;justify-content:space-between;
+    padding:10px 14px 8px}
+  .tile{display:flex;gap:10px;align-items:center;padding:8px 14px;
+    border-bottom:1px solid var(--outline)}
+  .tile.on{background:#F4F8F8;box-shadow:inset 3px 0 0 var(--pri)}
+  .thumb{width:72px;height:48px;background:var(--paper);border:1px solid var(--outline);
+    border-radius:6px;flex:none}
+  .datarow{display:flex;align-items:center;justify-content:space-between;
+    height:48px;padding:0 14px;border-bottom:1px solid var(--outline);gap:12px}
+  .datarow .k{font-size:13px;color:var(--onv);flex:none}
+  .datarow .v{font-size:14px;color:var(--on);text-align:right;overflow:hidden;
+    text-overflow:ellipsis;white-space:nowrap}
+
+  /* ================= EDITOR ================= */
+  .ed{display:flex;height:100%;background:var(--paper)}
+  .rail{width:64px;background:var(--surface);border-right:1px solid var(--outline);
+    display:flex;flex-direction:column;align-items:center;padding:8px 0;gap:2px}
+  .rail .rb{width:56px;height:52px;border-radius:10px;display:flex;align-items:center;
+    justify-content:center;color:var(--onv);position:relative;flex:none}
+  .rail .rb.on{background:var(--pc);color:var(--pri)}
+  .rail .rb.off{opacity:.38}
+  .rail .rb .lb{position:absolute;bottom:2px;font-size:8px;letter-spacing:.2px}
+  .rail .sep{width:32px;height:1px;background:var(--outline);margin:4px 0}
+  .canvas{flex:1;position:relative;overflow:hidden;
+    background:
+      linear-gradient(var(--grid) 1px,transparent 1px) 0 0/20px 20px,
+      linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/20px 20px,
+      linear-gradient(var(--gridm) 1px,transparent 1px) 0 0/100px 100px,
+      linear-gradient(90deg,var(--gridm) 1px,transparent 1px) 0 0/100px 100px,
+      var(--paper)}
+  .summary{position:absolute;top:12px;right:12px;background:rgba(255,255,255,.92);
+    border-radius:12px;padding:8px 14px;text-align:right}
+  .hint{position:absolute;left:50%;transform:translateX(-50%);bottom:14px;
+    background:var(--surface);border:1px solid var(--outline);border-radius:var(--r-s);
+    padding:8px 14px;font-size:13px;color:var(--onv);display:flex;align-items:center;gap:8px}
+  .bottom-bar{display:flex;background:var(--surface);border-top:1px solid var(--outline);
+    height:64px}
+  .bb{flex:1;display:flex;flex-direction:column;align-items:center;justify-content:center;
+    gap:2px;color:var(--onv);font-size:10px;letter-spacing:.1px}
+  .bb.on{color:var(--pri)}
+
+  /* measure sheet */
+  .sheet{position:absolute;left:0;right:0;bottom:0;background:var(--surface);
+    border-radius:var(--r-l) var(--r-l) 0 0;box-shadow:0 -4px 18px rgba(0,0,0,.10);
+    padding:6px 14px 12px}
+  .grab{width:36px;height:4px;border-radius:2px;background:var(--outline);
+    margin:0 auto 8px}
+  .seg{display:flex;background:var(--sv);border-radius:var(--r-s);padding:3px;
+    margin-bottom:10px}
+  .seg div{flex:1;text-align:center;font-size:13px;font-weight:500;padding:6px 0;
+    border-radius:6px;color:var(--onv)}
+  .seg div.on{background:var(--surface);color:var(--pri);font-weight:600}
+  .targets{display:flex;gap:6px;overflow:hidden;margin-bottom:12px}
+  .tg{border:1px solid var(--outline);border-radius:14px;padding:2px 9px;font-size:12px;
+    color:var(--onv);white-space:nowrap;font-variant-numeric:tabular-nums}
+  .tg.on{background:var(--pc);border-color:var(--pc);color:var(--onpc);font-weight:600}
+  .entry{display:flex;align-items:baseline;justify-content:space-between;margin-bottom:10px}
+  .keys{display:grid;grid-template-columns:repeat(4,1fr);gap:6px;margin-bottom:8px}
+  .keys button{height:44px;border:1px solid var(--outline);background:var(--surface);
+    border-radius:var(--r-s);font-family:var(--font);font-size:19px;font-weight:500;
+    color:var(--on);font-variant-numeric:tabular-nums}
+  .keys .accept{grid-column:span 3;background:var(--pri);border-color:var(--pri);
+    color:var(--onpri);font-size:15px}
+  .sheet-foot{display:flex;align-items:center;justify-content:space-between;font-size:13px;
+    color:var(--onv)}
+
+  /* ================= TILES GRID ================= */
+  .grid4{display:grid;grid-template-columns:repeat(4,1fr);gap:8px;margin-top:10px}
+  .tl{background:var(--sv);border-radius:var(--r-m);padding:10px 6px;text-align:center;
+    display:flex;flex-direction:column;align-items:center;gap:6px;min-height:82px;
+    justify-content:center;color:var(--onv)}
+  .tl.on{background:var(--pc);color:var(--onpc)}
+  .tl span{font-size:11px;line-height:14px}
+  .grp{font-size:11px;letter-spacing:.6px;text-transform:uppercase;color:var(--onv);
+    font-weight:500;margin:14px 0 0}
+
+  /* ================= PALETTE ================= */
+  .sw{display:flex;flex-wrap:wrap;gap:10px;margin-top:14px}
+  .swi{width:120px}
+  .swatch{height:56px;border-radius:var(--r-s);border:1px solid var(--outline)}
+  .swi .n{font-size:11px;color:var(--onv);margin-top:5px;line-height:15px}
+  .swi .h{font-size:11px;color:var(--on);font-variant-numeric:tabular-nums}
+  .darkblock{background:#0E1110;color:#E6EAE7;border-radius:var(--r-m);padding:16px;
+    display:flex;gap:24px;flex-wrap:wrap;margin-top:14px}
+  .darkblock .swi .n{color:#A3ACA6}
+  .darkblock .swi .h{color:#E6EAE7}
+  .darkblock .swatch{border-color:#39423F}
+
+  .logo-row{display:flex;gap:26px;align-items:center;margin-top:14px;flex-wrap:wrap}
+  .appicon{width:108px;height:108px;border-radius:24px;background:#0E6E7A;
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 2px 10px rgba(14,110,122,.22)}
+  .appicon.round{border-radius:54px}
+  .icon-round-wrap{display:flex;flex-direction:column;align-items:center;gap:6px}
+  .icon-round-wrap .lab{font-size:11px;color:var(--onv);text-align:center}
+
+  .kv{display:grid;grid-template-columns:210px 1fr;gap:4px 16px;font-size:13px;
+    margin-top:12px;max-width:880px}
+  .kv div:nth-child(odd){color:var(--onv)}
+</style>
+</head>
+<body>
+<div class="wrap">
+
+<h1>Априори · Замер потолков — целевой интерфейс</h1>
+<p class="lede">Макет по спецификации <code>docs/design/ui-redesign-spec.md</code>: те же токены, те же пропорции. Светлая тема, инженерный минимализм, один акцент.</p>
+
+<!-- ============ 1. ORDERS ============ -->
+<h2><span class="num">1</span>Заказы</h2>
+<p class="note">Плотная таблица: номер, дата, заказчик, адрес, статус-пилюля, м². Поиск виден всегда, фильтры — чипами. Статус цветом — только у активного этапа; остальные нейтральны. Номер не акцентный: он не действие. Строка 52&nbsp;dp, цифры табличные, выравнивание по правому краю.</p>
+
+<div class="devices">
+  <div class="dev">
+    <div class="dev-cap">Планшет · альбомная · 1129×705 dp, макет в масштабе 58 %</div>
+    <div class="screen tab-land">
+      <div class="orders">
+        <div class="orders-top">
+          <div class="row">
+            <div class="grow">
+              <div class="head">Априори · Замер потолков</div>
+              <div class="cap">18 заказов · 214,6 м²</div>
+            </div>
+          </div>
+          <div class="search-row">
+            <div class="field grow">
+              <svg class="ico" style="width:18px;height:18px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="10.5" cy="10.5" r="6.5"/><path d="M15.5 15.5 20 20"/></svg>
+              Номер, адрес, телефон, заказчик…
+            </div>
+            <div class="field" style="width:150px;justify-content:space-between">
+              Сначала новые
+              <svg class="ico" style="width:16px;height:16px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="m6 9 6 6 6-6"/></svg>
+            </div>
+          </div>
+        </div>
+        <div class="chips">
+          <span class="chip" style="border-color:var(--outline)">Все</span>
+          <span class="chip on">Замер · 4</span>
+          <span class="chip">Монтаж · 2</span>
+          <span class="chip">Договор · 1</span>
+          <span class="chip">Завершён · 9</span>
+          <span class="chip">Отменён · 2</span>
+        </div>
+        <div class="grow" style="overflow:hidden">
+          <table class="tbl">
+            <thead><tr>
+              <th style="width:46px">№</th><th style="width:74px">Дата</th>
+              <th style="width:24%">Заказчик</th><th style="width:32%">Адрес</th>
+              <th style="width:104px">Статус</th><th style="width:64px;text-align:right">м²</th>
+            </tr></thead>
+            <tbody>
+              <tr class="sel">
+                <td style="font-weight:600">18</td><td>30.11</td>
+                <td>Иванов И. И.</td><td>Ленина 4 — 12</td>
+                <td><span class="pill st-surv">Замер</span></td>
+                <td style="text-align:right;font-weight:500">24,6</td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">17</td><td>29.11</td>
+                <td>ООО «Ромашка»</td><td>Куйбышева 21, оф. 8</td>
+                <td><span class="pill st-done">Завершён</span></td>
+                <td style="text-align:right">12,4</td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">16</td><td>29.11</td>
+                <td>Петрова А. С.</td><td>Гагарина 15 — 3</td>
+                <td><span class="pill st-mount">Монтаж</span></td>
+                <td style="text-align:right">31,2</td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">15</td><td>28.11</td>
+                <td>Сидоров К. П.</td><td>Мира 8 — 47</td>
+                <td><span class="pill st-contract">Договор</span></td>
+                <td style="text-align:right">18,8</td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">14</td><td>28.11</td>
+                <td>ИП Волков</td><td>Советский 3, пом. 2</td>
+                <td><span class="pill st-calc">Расчёт</span></td>
+                <td style="text-align:right">56,0</td>
+              </tr>
+              <tr>
+                <td style="font-weight:600">13</td><td>27.11</td>
+                <td>Козлова М. В.</td><td>Чехова 11 — 9</td>
+                <td><span class="pill st-done">Завершён</span></td>
+                <td style="text-align:right">9,8</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+      </div>
+      <div class="fab">
+        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>
+        Новый заказ
+      </div>
+    </div>
+    <p class="note" style="max-width:660px">Свайп влево по строке — удаление с «Отменить» в снэкбаре на 5&nbsp;с, без модального вопроса. Активная строка имеет тонкую полосу акцента слева.</p>
+  </div>
+</div>
+
+<!-- ============ 2. ORDER ============ -->
+<h2><span class="num">2</span>Заказ</h2>
+<p class="note">Планшет — две панели, без вкладок: потолки слева, данные справа. Телефон — те же две части во вкладках. Поля данных сохраняются сами, по потере фокуса. Кнопки «Сохранить» нет.</p>
+
+<div class="devices">
+  <div class="dev">
+    <div class="dev-cap">Планшет · альбомная · две панели</div>
+    <div class="screen tab-land">
+      <div class="order">
+        <div class="order-hdr">
+          <div class="grow">
+            <div class="ttl">Заказ №18 · 30.11.2026</div>
+            <div class="cap">Иванов И. И. · Ленина 4 — 12</div>
+          </div>
+          <span class="pill st-surv">Замер</span>
+          <div class="big" style="font-size:22px;line-height:28px">24,6 м²</div>
+        </div>
+        <div class="order-body">
+          <div class="panel-l">
+            <div class="panel-hdr">
+              <span class="lbl">Потолки · 3</span>
+              <span class="btn-pri" style="height:32px;font-size:13px;padding:0 12px">
+                <svg class="ico" style="width:16px;height:16px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><path d="M12 6v12M6 12h12"/></svg>
+                Потолок
+              </span>
+            </div>
+            <div class="tile on">
+              <div class="thumb">
+                <svg width="72" height="48" viewBox="0 0 72 48"><polygon points="10,34 24,12 62,12 62,34" fill="rgba(14,110,122,.08)" stroke="#0E6E7A" stroke-width="1.6"/><circle cx="10" cy="34" r="2.2" fill="#0E6E7A"/><circle cx="24" cy="12" r="2.2" fill="#0E6E7A"/><circle cx="62" cy="12" r="2.2" fill="#0E6E7A"/><circle cx="62" cy="34" r="2.2" fill="#0E6E7A"/></svg>
+              </div>
+              <div class="grow">
+                <div style="font-size:15px;font-weight:600">Гостиная</div>
+                <div class="cap tnum">24,6 м² · 18,2 м · 4 угла · 3 объекта</div>
+              </div>
+              <svg class="ico" style="width:20px;height:20px;color:var(--onv)" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
+            </div>
+            <div class="tile">
+              <div class="thumb">
+                <svg width="72" height="48" viewBox="0 0 72 48"><polygon points="14,32 14,14 58,14 58,32" fill="rgba(14,110,122,.08)" stroke="#0E6E7A" stroke-width="1.6"/><line x1="14" y1="23" x2="58" y2="23" stroke="#AB5B29" stroke-width="1" stroke-dasharray="3 3"/><circle cx="14" cy="32" r="2.2" fill="#0E6E7A"/><circle cx="14" cy="14" r="2.2" fill="#0E6E7A"/><circle cx="58" cy="14" r="2.2" fill="#0E6E7A"/><circle cx="58" cy="32" r="2.2" fill="#0E6E7A"/></svg>
+              </div>
+              <div class="grow">
+                <div style="font-size:15px;font-weight:600">Спальня</div>
+                <div class="cap tnum">12,4 м² · 14,1 м · 4 угла · 1 объект</div>
+              </div>
+              <svg class="ico" style="width:20px;height:20px;color:var(--onv)" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
+            </div>
+            <div class="tile">
+              <div class="thumb">
+                <svg width="72" height="48" viewBox="0 0 72 48"><polygon points="12,34 12,14 40,14 40,26 60,26 60,34" fill="rgba(14,110,122,.08)" stroke="#0E6E7A" stroke-width="1.6"/><circle cx="12" cy="34" r="2.2" fill="#0E6E7A"/><circle cx="12" cy="14" r="2.2" fill="#0E6E7A"/><circle cx="40" cy="14" r="2.2" fill="#0E6E7A"/><circle cx="40" cy="26" r="2.2" fill="#0E6E7A"/><circle cx="60" cy="26" r="2.2" fill="#0E6E7A"/><circle cx="60" cy="34" r="2.2" fill="#0E6E7A"/></svg>
+              </div>
+              <div class="grow">
+                <div style="font-size:15px;font-weight:600">Кухня</div>
+                <div class="cap tnum">8,1 м² · 11,6 м · 6 углов · 0 объектов</div>
+              </div>
+              <svg class="ico" style="width:20px;height:20px;color:var(--onv)" viewBox="0 0 24 24" fill="currentColor"><circle cx="6" cy="12" r="1.6"/><circle cx="12" cy="12" r="1.6"/><circle cx="18" cy="12" r="1.6"/></svg>
+            </div>
+          </div>
+          <div class="panel-r">
+            <div class="panel-hdr"><span class="lbl">Данные заказа</span></div>
+            <div class="datarow"><span class="k">Адрес</span><span class="v">Ленина 4 — 12</span></div>
+            <div class="datarow"><span class="k">Дата</span><span class="v tnum">30.11.2026</span></div>
+            <div class="datarow"><span class="k">Замер</span><span class="v tnum">02.12.2026 · 10:00</span></div>
+            <div class="datarow"><span class="k">Монтаж</span><span class="v" style="color:var(--onv)">не назначен</span></div>
+            <div class="datarow"><span class="k">Заказчик</span><span class="v">Иванов И. И. · +7 900 123-45-67</span></div>
+            <div class="datarow"><span class="k">Статус</span><span class="v"><span class="pill st-surv">Замер</span></span></div>
+            <div class="datarow" style="align-items:flex-start;height:auto;padding-top:10px">
+              <span class="k">Комментарий</span>
+              <span class="v" style="white-space:normal;color:var(--onv);font-size:13px;line-height:18px">
+                Труба отопления у окна, обход. Карниз 180 см на стене C–D.
+              </span>
+            </div>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dev">
+    <div class="dev-cap">Телефон · 360×780 dp, масштаб 83 % · вкладки</div>
+    <div class="screen" style="width:300px;height:560px">
+      <div class="order">
+        <div class="order-hdr" style="padding:12px 14px">
+          <div class="grow">
+            <div class="ttl" style="font-size:16px">Заказ №18</div>
+            <div class="cap">30.11.2026 · 3 потолка</div>
+          </div>
+          <div class="big" style="font-size:20px;line-height:26px">24,6</div>
+        </div>
+        <div style="display:flex;border-bottom:1px solid var(--outline);padding:0 14px">
+          <div style="flex:1;text-align:center;padding:10px 0;font-size:14px;font-weight:600;color:var(--pri);box-shadow:inset 0 -2px 0 var(--pri)">Потолки</div>
+          <div style="flex:1;text-align:center;padding:10px 0;font-size:14px;color:var(--onv)">Данные</div>
+        </div>
+        <div class="grow" style="overflow:hidden;background:var(--surface)">
+          <div class="tile on">
+            <div class="thumb" style="width:56px;height:40px">
+              <svg width="56" height="40" viewBox="0 0 56 40"><polygon points="8,28 19,10 48,10 48,28" fill="rgba(14,110,122,.08)" stroke="#0E6E7A" stroke-width="1.5"/></svg>
+            </div>
+            <div class="grow">
+              <div style="font-size:14px;font-weight:600">Гостиная</div>
+              <div class="cap tnum">24,6 м² · 18,2 м</div>
+            </div>
+          </div>
+          <div class="tile">
+            <div class="thumb" style="width:56px;height:40px">
+              <svg width="56" height="40" viewBox="0 0 56 40"><polygon points="11,27 11,11 45,11 45,27" fill="rgba(14,110,122,.08)" stroke="#0E6E7A" stroke-width="1.5"/></svg>
+            </div>
+            <div class="grow">
+              <div style="font-size:14px;font-weight:600">Спальня</div>
+              <div class="cap tnum">12,4 м² · 14,1 м</div>
+            </div>
+          </div>
+          <div class="tile">
+            <div class="thumb" style="width:56px;height:40px">
+              <svg width="56" height="40" viewBox="0 0 56 40"><polygon points="9,28 9,11 31,11 31,21 47,21 47,28" fill="rgba(14,110,122,.08)" stroke="#0E6E7A" stroke-width="1.5"/></svg>
+            </div>
+            <div class="grow">
+              <div style="font-size:14px;font-weight:600">Кухня</div>
+              <div class="cap tnum">8,1 м² · 11,6 м</div>
+            </div>
+          </div>
+        </div>
+        <div style="padding:10px 14px 14px;border-top:1px solid var(--outline)">
+          <div class="btn-pri" style="width:100%">+ Потолок</div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 3. EDITOR ============ -->
+<h2><span class="num">3</span>Редактор — альбомный планшет</h2>
+<p class="note">Шапки нет. Рельс 64&nbsp;dp слева не тратит высоту холста; 11 кнопок влезают в 705&nbsp;dp без прокрутки. Плавающая сводка в правом верхнем углу. Активный инструмент — бирюзовая подложка, инертный — 38&nbsp;% прозрачности.</p>
+
+<div class="devices">
+  <div class="dev">
+    <div class="dev-cap">Сводка в углу · инструмент «Размеры» активен</div>
+    <div class="screen tab-land">
+      <div class="ed">
+        <div class="rail">
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V8l6-4 6 4v11H4Z"/></svg></div>
+          <div class="rb on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15 15 3l6 6L9 21H3v-6Z"/><path d="M8 10l2 2M11 7l2 2M14 4l2 2"/></svg></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12 4 7.5M12 12v9M12 12l8-4.5"/></svg></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 8h18M3 16h18M9 4v4M15 12v4"/></svg></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M5 4h14v10l-4 4H5V4Z"/><path d="M9 9h6M9 13h3"/></svg></div>
+          <div class="sep"></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M9 8H6a4 4 0 0 0 0 8h3"/><path d="M15 8h3a4 4 0 0 1 0 8h-3"/><path d="M8 12h8"/></svg></div>
+          <div class="rb off"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M15 8h3a4 4 0 0 1 0 8h-3"/><path d="M9 16H6a4 4 0 0 1 0-8h3"/><path d="M8 12h8"/></svg></div>
+          <div class="sep"></div>
+          <div class="rb off"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M6 3h8l4 4v14H6V3Z"/><path d="M14 3v4h4"/><path d="M9 14h6M9 17h4"/></svg></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12v9M12 12l8-4.5M12 12 4 7.5"/></svg></div>
+          <div class="rb"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg></div>
+        </div>
+        <div class="canvas">
+          <div class="summary">
+            <div class="big">24,6 м²</div>
+            <div class="cap tnum" style="margin-top:2px">18,2 м · 4 угла</div>
+          </div>
+          <svg width="100%" height="100%" style="position:absolute;inset:0" viewBox="0 0 596 412" preserveAspectRatio="none">
+            <polygon points="112,318 172,120 448,120 448,318"
+                     fill="rgba(14,110,122,.06)" stroke="#0E6E7A" stroke-width="2" stroke-linejoin="round"/>
+            <!-- vertices -->
+            <circle cx="112" cy="318" r="5" fill="#0E6E7A"/>
+            <circle cx="172" cy="120" r="5" fill="#0E6E7A"/>
+            <circle cx="448" cy="120" r="5" fill="#0E6E7A"/>
+            <circle cx="448" cy="318" r="5" fill="#0E6E7A"/>
+            <!-- vertex labels -->
+            <text x="98" y="338" font-family="Inter,system-ui" font-size="14" font-weight="600" fill="#12373D">A</text>
+            <text x="165" y="110" font-family="Inter,system-ui" font-size="14" font-weight="600" fill="#12373D">B</text>
+            <text x="457" y="110" font-family="Inter,system-ui" font-size="14" font-weight="600" fill="#12373D">C</text>
+            <text x="457" y="338" font-family="Inter,system-ui" font-size="14" font-weight="600" fill="#12373D">D</text>
+            <!-- dimensions -->
+            <g font-family="Inter,system-ui" font-size="13" font-weight="500" fill="#12373D">
+              <text x="190" y="150" transform="rotate(-29 190 150)">400</text>
+              <text x="300" y="112" text-anchor="middle">300</text>
+              <text x="455" y="225">300</text>
+              <text x="180" y="110">400</text>
+            </g>
+            <!-- dimension ticks -->
+            <g stroke="#575E58" stroke-width="1">
+              <line x1="126" y1="300" x2="160" y2="138"/>
+              <line x1="186" y1="136" x2="434" y2="136"/>
+              <line x1="434" y1="136" x2="434" y2="300"/>
+            </g>
+            <!-- selected side highlight -->
+            <line x1="172" y1="120" x2="448" y2="120" stroke="#B64E2E" stroke-width="3.5" stroke-linecap="round"/>
+            <!-- objects: spotlight + pipe -->
+            <circle cx="280" cy="200" r="9" fill="none" stroke="#376998" stroke-width="1.75"/>
+            <circle cx="280" cy="200" r="2.5" fill="#376998"/>
+            <circle cx="360" cy="260" r="9" fill="none" stroke="#376998" stroke-width="1.75"/>
+            <circle cx="360" cy="260" r="2.5" fill="#376998"/>
+            <circle cx="210" cy="265" r="7" fill="none" stroke="#376998" stroke-width="1.75" stroke-dasharray="3 2"/>
+            <!-- seam -->
+            <line x1="112" y1="240" x2="448" y2="240" stroke="#AB5B29" stroke-width="1.4" stroke-dasharray="7 5"/>
+          </svg>
+          <div class="hint">
+            <svg class="ico" style="width:18px;height:18px;color:var(--pri)" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M12 11v6M12 7.5v.5"/></svg>
+            Сторона B–C · введите длину или примите 300 см
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dev">
+    <div class="dev-cap">Панель ввода размера открыта</div>
+    <div class="screen" style="width:430px;height:412px">
+      <div class="ed">
+        <div class="canvas" style="background:
+          linear-gradient(var(--grid) 1px,transparent 1px) 0 0/20px 20px,
+          linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/20px 20px,
+          var(--paper)">
+          <svg width="100%" height="100%" style="position:absolute;inset:0" viewBox="0 0 430 412" preserveAspectRatio="none">
+            <polygon points="60,150 110,40 350,40 350,150" fill="rgba(14,110,122,.06)" stroke="#0E6E7A" stroke-width="2"/>
+            <circle cx="350" cy="40" r="4.5" fill="#0E6E7A"/>
+            <circle cx="350" cy="150" r="4.5" fill="#0E6E7A"/>
+            <circle cx="60" cy="150" r="4.5" fill="#0E6E7A"/>
+            <circle cx="110" cy="40" r="4.5" fill="#0E6E7A"/>
+          </svg>
+        </div>
+        <div class="sheet">
+          <div class="grab"></div>
+          <div class="seg">
+            <div class="on">Сторона</div><div>Диагональ</div><div>Угол</div>
+          </div>
+          <div class="targets">
+            <span class="tg">A–B 400</span><span class="tg">B–C 300</span>
+            <span class="tg on">C–D ?</span><span class="tg">D–A ?</span><span class="tg">A–C ?</span>
+          </div>
+          <div class="entry">
+            <div>
+              <span class="big">400</span>
+              <span style="font-size:15px;color:var(--onv);margin-left:4px">см</span>
+            </div>
+            <div class="cap tnum">по построению 397,2</div>
+          </div>
+          <div class="keys">
+            <button>1</button><button>2</button><button>3</button><button>⌫</button>
+            <button>4</button><button>5</button><button>6</button>
+            <button class="accept">Принять →</button>
+            <button>7</button><button>8</button><button>9</button><button>.</button>
+            <button>0</button>
+          </div>
+          <div class="sheet-foot">
+            <span>Убрать размер</span>
+            <span style="color:var(--pri);font-weight:500">◉ Bluetooth</span>
+          </div>
+        </div>
+      </div>
+    </div>
+    <p class="note" style="max-width:430px">Клавиатура в стандартном порядке. Первое нажатие цифры заменяет значение целиком. «Принять» залита акцентом и после нажатия сама переходит к следующей цели.</p>
+  </div>
+</div>
+
+<!-- ============ 4. PORTRAIT / PHONE EDITOR ============ -->
+<h2><span class="num">4</span>Редактор — портрет и телефон</h2>
+<p class="note">Рельс превращается в нижнюю полосу 64&nbsp;dp: 5 главных инструментов и «Ещё». Сводка остаётся в углу холста. Остальные шесть инструментов — в листе по «Ещё».</p>
+
+<div class="devices">
+  <div class="dev">
+    <div class="dev-cap">Планшет · портрет · 705×1129 dp, масштаб 54 %</div>
+    <div class="screen" style="width:380px;height:609px">
+      <div class="ed" style="flex-direction:column">
+        <div class="canvas" style="background:
+          linear-gradient(var(--grid) 1px,transparent 1px) 0 0/20px 20px,
+          linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/20px 20px,
+          var(--paper)">
+          <div class="summary" style="top:12px;right:12px;padding:6px 12px">
+            <div class="big" style="font-size:26px;line-height:32px">24,6 м²</div>
+            <div class="cap tnum">18,2 м · 4 угла</div>
+          </div>
+          <svg width="100%" height="100%" style="position:absolute;inset:0" viewBox="0 0 380 416" preserveAspectRatio="none">
+            <polygon points="70,300 110,170 300,170 300,300" fill="rgba(14,110,122,.06)" stroke="#0E6E7A" stroke-width="2"/>
+            <circle cx="70" cy="300" r="5" fill="#0E6E7A"/><circle cx="110" cy="170" r="5" fill="#0E6E7A"/>
+            <circle cx="300" cy="170" r="5" fill="#0E6E7A"/><circle cx="300" cy="300" r="5" fill="#0E6E7A"/>
+            <g font-family="Inter,system-ui" font-size="13" font-weight="500" fill="#12373D">
+              <text x="120" y="222" transform="rotate(-73 120 222)">400</text>
+              <text x="205" y="163" text-anchor="middle">300</text>
+              <text x="306" y="240">300</text>
+            </g>
+            <line x1="110" y1="248" x2="300" y2="248" stroke="#AB5B29" stroke-width="1.4" stroke-dasharray="7 5"/>
+            <circle cx="205" cy="225" r="9" fill="none" stroke="#376998" stroke-width="1.75"/>
+            <circle cx="205" cy="225" r="2.5" fill="#376998"/>
+          </svg>
+        </div>
+        <div class="bottom-bar">
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V8l6-4 6 4v11H4Z"/></svg><span>Фигура</span></div>
+          <div class="bb on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15 15 3l6 6L9 21H3v-6Z"/></svg><span>Размеры</span></div>
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="m12 3 8 4.5v9L12 21l-8-4.5v-9L12 3Z"/><path d="M12 12 4 7.5M12 12v9M12 12l8-4.5"/></svg><span>Формы</span></div>
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Объекты</span></div>
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg><span>Ещё</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dev">
+    <div class="dev-cap">Телефон · портрет</div>
+    <div class="screen phone">
+      <div class="ed" style="flex-direction:column">
+        <div class="canvas" style="background:
+          linear-gradient(var(--grid) 1px,transparent 1px) 0 0/18px 18px,
+          linear-gradient(90deg,var(--grid) 1px,transparent 1px) 0 0/18px 18px,
+          var(--paper)">
+          <div class="summary" style="top:10px;right:10px;padding:5px 10px">
+            <div class="big" style="font-size:22px;line-height:26px">24,6 м²</div>
+            <div class="cap tnum" style="font-size:11px">18,2 м · 4 угла</div>
+          </div>
+          <svg width="100%" height="100%" style="position:absolute;inset:0" viewBox="0 0 300 496" preserveAspectRatio="none">
+            <polygon points="52,360 82,230 250,230 250,360" fill="rgba(14,110,122,.06)" stroke="#0E6E7A" stroke-width="2"/>
+            <circle cx="52" cy="360" r="5" fill="#0E6E7A"/><circle cx="82" cy="230" r="5" fill="#0E6E7A"/>
+            <circle cx="250" cy="230" r="5" fill="#0E6E7A"/><circle cx="250" cy="360" r="5" fill="#0E6E7A"/>
+            <g font-family="Inter,system-ui" font-size="12" font-weight="500" fill="#12373D">
+              <text x="92" y="285" transform="rotate(-77 92 285)">400</text>
+              <text x="166" y="224" text-anchor="middle">300</text>
+              <text x="256" y="300">300</text>
+            </g>
+            <circle cx="166" cy="295" r="8" fill="none" stroke="#376998" stroke-width="1.75"/>
+            <circle cx="166" cy="295" r="2.2" fill="#376998"/>
+          </svg>
+        </div>
+        <div class="bottom-bar">
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M4 19V8l6-4 6 4v11H4Z"/></svg><span>Фигура</span></div>
+          <div class="bb on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"><path d="M3 15 15 3l6 6L9 21H3v-6Z"/></svg><span>Размеры</span></div>
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><circle cx="12" cy="12" r="3.5"/><path d="M12 2v5M12 17v5M2 12h5M17 12h5"/></svg><span>Объекты</span></div>
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 8h18M3 16h18M9 4v4M15 12v4"/></svg><span>Швы</span></div>
+          <div class="bb"><svg class="ico" viewBox="0 0 24 24" fill="currentColor"><circle cx="5.5" cy="12" r="1.7"/><circle cx="12" cy="12" r="1.7"/><circle cx="18.5" cy="12" r="1.7"/></svg><span>Ещё</span></div>
+        </div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 5. FORMS / OBJECTS GRIDS ============ -->
+<h2><span class="num">5</span>Сетки форм и объектов</h2>
+<p class="note">Вместо выпадающего списка из 17 пунктов и текстового диалога на 11 строк — плитки с иконкой и подписью, по группам.</p>
+
+<div class="devices">
+  <div class="dev">
+    <div class="dev-cap">Дополнительные формы · 17</div>
+    <div style="width:400px;background:var(--surface);border:1px solid var(--outline);border-radius:var(--r-l);padding:14px">
+      <div class="row" style="justify-content:space-between;margin-bottom:2px">
+        <span class="ttl">Дополнительные формы</span>
+        <svg class="ico" style="color:var(--onv);width:20px;height:20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </div>
+      <div class="grp">Углы</div>
+      <div class="grid4">
+        <div class="tl on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 20V10a6 6 0 0 1 6-6h10"/></svg><span>Скругление</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 20V10l10-6h6"/></svg><span>Срез</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 20V9l7-5 9 5v11"/><path d="M12 9v5"/></svg><span>Выступ</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 20V6h8v6h8v8"/><path d="M12 12v8"/></svg><span>Вырез</span></div>
+      </div>
+      <div class="grp">Стены</div>
+      <div class="grid4">
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 18c0-8 16-8 16 0"/></svg><span>Дуга стены</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 12h18"/><circle cx="12" cy="12" r="3"/></svg><span>Добавить точку</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 20V6h16"/><circle cx="20" cy="6" r="2.5"/></svg><span>Удалить угол</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 20V10h16v10"/><path d="M9 10V5h6"/></svg><span>Сдвиг стены</span></div>
+      </div>
+      <div class="grp">Вырезы</div>
+      <div class="grid4">
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="5" y="7" width="14" height="10" rx="1"/></svg><span>Прямоуг.</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="6"/></svg><span>Круглый</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><ellipse cx="12" cy="12" rx="8" ry="5.5"/></svg><span>Эллипс</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"><path d="m12 4 5 4 4 5-4 5-5 3-5-3-1-5 2-5Z"/></svg><span>Многоуг.</span></div>
+      </div>
+      <div class="grp">Сложное</div>
+      <div class="grid4">
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="4" y="7" width="11" height="10" rx="1"/><rect x="15" y="3" width="6" height="18" rx="1"/></svg><span>Отдельный</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 16h8l2-8h8"/></svg><span>Уровень</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M9 6h6M9 18h6M12 6v12"/><path d="M4 12h4M16 12h4"/></svg><span>Плюс потолок</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 8c4 6 12 6 16 0"/><path d="M4 16c4-6 12-6 16 0"/></svg><span>АнтиЛинза</span></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="dev">
+    <div class="dev-cap">Объекты · 11</div>
+    <div style="width:400px;background:var(--surface);border:1px solid var(--outline);border-radius:var(--r-l);padding:14px">
+      <div class="row" style="justify-content:space-between;margin-bottom:2px">
+        <span class="ttl">Добавить на чертёж</span>
+        <svg class="ico" style="color:var(--onv);width:20px;height:20px" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M6 6l12 12M18 6L6 18"/></svg>
+      </div>
+      <div class="grp">Свет</div>
+      <div class="grid4" style="grid-template-columns:repeat(5,1fr)">
+        <div class="tl on"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="4"/><circle cx="12" cy="12" r="8.5" stroke-dasharray="2 3"/></svg><span>Точечный</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M8 18h8M12 18v-5M6 9h12l-2-3H8L6 9Z"/></svg><span>Люстра</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M4 10h16" stroke-width="2.5"/><path d="M7 14h.01M12 14h.01M17 14h.01"/></svg><span>Светолиния</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><rect x="3" y="10" width="18" height="4" rx="2"/><path d="M7 14v3M17 14v3"/></svg><span>Трек</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="3" y="5" width="18" height="14" rx="2"/><rect x="6" y="8" width="12" height="8" rx="1" stroke-dasharray="2 2"/></svg><span>Контур</span></div>
+      </div>
+      <div class="grp">Инженерка</div>
+      <div class="grid4" style="grid-template-columns:repeat(5,1fr)">
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><rect x="5" y="5" width="14" height="14" rx="2"/><path d="M9 9h6M9 12h6M9 15h6"/></svg><span>Вентиляция</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><circle cx="12" cy="12" r="6.5"/><circle cx="12" cy="12" r="2.5"/></svg><span>Труба</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5 7h14M5 12h14M5 17h14"/></svg><span>Профиль</span></div>
+      </div>
+      <div class="grp">Проёмы и карниз</div>
+      <div class="grid4" style="grid-template-columns:repeat(5,1fr)">
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M5 20V6h9v14"/><path d="M14 20h5"/><circle cx="12" cy="13" r="1"/></svg><span>Дверь</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75"><rect x="4" y="5" width="16" height="14" rx="1"/><path d="M12 5v14"/></svg><span>Окно</span></div>
+        <div class="tl"><svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"><path d="M3 8h18"/><path d="M6 8v4a6 6 0 0 0 12 0V8"/></svg><span>Карниз</span></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 6. PALETTE ============ -->
+<h2><span class="num">6</span>Палитра</h2>
+<p class="note">Все пары «текст / фон» проверены по WCAG 2.1: минимум по светлой теме — 5.95:1 (белый на акценте), по тёмной — 6.69:1. Тот же расчёт закрепляется тестом <code>ThemeContrastTest</code>.</p>
+
+<div class="sw">
+  <div class="swi"><div class="swatch" style="background:#F2F3F1"></div><div class="n">background</div><div class="h">#F2F3F1</div></div>
+  <div class="swi"><div class="swatch" style="background:#FFFFFF"></div><div class="n">surface</div><div class="h">#FFFFFF</div></div>
+  <div class="swi"><div class="swatch" style="background:#E8EAE6"></div><div class="n">surfaceVariant</div><div class="h">#E8EAE6</div></div>
+  <div class="swi"><div class="swatch" style="background:#C9CDC7"></div><div class="n">outline</div><div class="h">#C9CDC7</div></div>
+  <div class="swi"><div class="swatch" style="background:#1A1D1B"></div><div class="n">onSurface</div><div class="h">#1A1D1B</div></div>
+  <div class="swi"><div class="swatch" style="background:#575E58"></div><div class="n">onSurfaceVariant</div><div class="h">#575E58</div></div>
+  <div class="swi"><div class="swatch" style="background:#0E6E7A"></div><div class="n">primary</div><div class="h">#0E6E7A</div></div>
+  <div class="swi"><div class="swatch" style="background:#CFE7E9"></div><div class="n">primaryContainer</div><div class="h">#CFE7E9</div></div>
+  <div class="swi"><div class="swatch" style="background:#00343A"></div><div class="n">onPrimaryContainer</div><div class="h">#00343A</div></div>
+  <div class="swi"><div class="swatch" style="background:#B3261E"></div><div class="n">error</div><div class="h">#B3261E</div></div>
+</div>
+
+<div class="darkblock">
+  <div class="swi"><div class="swatch" style="background:#0E1110"></div><div class="n">background</div><div class="h">#0E1110</div></div>
+  <div class="swi"><div class="swatch" style="background:#181C1B"></div><div class="n">surface</div><div class="h">#181C1B</div></div>
+  <div class="swi"><div class="swatch" style="background:#222826"></div><div class="n">surfaceVariant</div><div class="h">#222826</div></div>
+  <div class="swi"><div class="swatch" style="background:#E6EAE7"></div><div class="n">onSurface</div><div class="h">#E6EAE7</div></div>
+  <div class="swi"><div class="swatch" style="background:#A3ACA6"></div><div class="n">onSurfaceVariant</div><div class="h">#A3ACA6</div></div>
+  <div class="swi"><div class="swatch" style="background:#5FC8CE"></div><div class="n">primary</div><div class="h">#5FC8CE</div></div>
+  <div class="swi"><div class="swatch" style="background:#14171A"></div><div class="n">canvas.paper</div><div class="h">#14171A</div></div>
+  <div class="swi"><div class="swatch" style="background:#DCE6E4"></div><div class="n">canvas.ink</div><div class="h">#DCE6E4</div></div>
+</div>
+
+<div style="margin-top:18px">
+  <div class="lbl" style="margin-bottom:6px">Статусы заказов · текст на тонированном фоне</div>
+  <div class="row" style="gap:8px;flex-wrap:wrap">
+    <span class="pill st-new">Новый</span>
+    <span class="pill st-surv">Замер</span>
+    <span class="pill st-calc">Расчёт</span>
+    <span class="pill st-contract">Договор</span>
+    <span class="pill st-mount">Монтаж</span>
+    <span class="pill st-done">Завершён</span>
+    <span class="pill st-cancel">Отменён</span>
+  </div>
+</div>
+
+<!-- ============ 7. ICON ============ -->
+<h2><span class="num">7</span>Логотип и иконка</h2>
+<p class="note">Знака «Априори» в проекте не было, поэтому он нарисован в заданной стилистике: монограмма «А» из двух стен, сходящихся вверху; перекладина продолжена вправо тонкой размерной линией с засечками — она же читается как замер полотна; под ней дуга провиса натяжного полотна. Фон — акцент приложения <code>#0E6E7A</code>.</p>
+
+<div class="logo-row">
+  <div class="icon-round-wrap">
+    <div class="appicon">
+      <svg width="72" height="72" viewBox="0 0 108 108">
+        <g stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+          <path d="M34 76 L52 34"/>
+          <path d="M52 34 L70 76"/>
+        </g>
+        <line x1="42" y1="58" x2="72" y2="58" stroke="#CFE7E9" stroke-width="5" stroke-linecap="round"/>
+        <line x1="72" y1="58" x2="86" y2="58" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+        <line x1="86" y1="53" x2="86" y2="63" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+        <path d="M44 74 Q52 82 60 74" stroke="#CFE7E9" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+      </svg>
+    </div>
+    <div class="lab">Скруглённый<br>24 dp</div>
+  </div>
+  <div class="icon-round-wrap">
+    <div class="appicon round">
+      <svg width="72" height="72" viewBox="0 0 108 108">
+        <g stroke="#FFFFFF" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+          <path d="M34 76 L52 34"/>
+          <path d="M52 34 L70 76"/>
+        </g>
+        <line x1="42" y1="58" x2="72" y2="58" stroke="#CFE7E9" stroke-width="5" stroke-linecap="round"/>
+        <line x1="72" y1="58" x2="86" y2="58" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+        <line x1="86" y1="53" x2="86" y2="63" stroke="#FFFFFF" stroke-width="3" stroke-linecap="round"/>
+        <path d="M44 74 Q52 82 60 74" stroke="#CFE7E9" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+      </svg>
+    </div>
+    <div class="lab">Круглая<br>адаптивная</div>
+  </div>
+  <div class="icon-round-wrap">
+    <div class="appicon" style="background:#14171A">
+      <svg width="72" height="72" viewBox="0 0 108 108">
+        <g stroke="#5FC8CE" stroke-width="7" stroke-linecap="round" stroke-linejoin="round" fill="none">
+          <path d="M34 76 L52 34"/>
+          <path d="M52 34 L70 76"/>
+        </g>
+        <line x1="42" y1="58" x2="72" y2="58" stroke="#E6EAE7" stroke-width="5" stroke-linecap="round"/>
+        <line x1="72" y1="58" x2="86" y2="58" stroke="#5FC8CE" stroke-width="3" stroke-linecap="round"/>
+        <line x1="86" y1="53" x2="86" y2="63" stroke="#5FC8CE" stroke-width="3" stroke-linecap="round"/>
+        <path d="M44 74 Q52 82 60 74" stroke="#E6EAE7" stroke-width="3.5" stroke-linecap="round" fill="none"/>
+      </svg>
+    </div>
+    <div class="lab">Тёмная<br>вариант</div>
+  </div>
+  <div style="max-width:420px">
+    <div class="kv">
+      <div>Безопасная зона</div><div>66 из 108 dp</div>
+      <div>Толщина штриха</div><div>7 dp при 108 dp — читается при 24 dp</div>
+      <div>Подпись в системе</div><div><b>Априори</b></div>
+      <div>Заголовок в приложении</div><div>Априори · Замер потолков</div>
+    </div>
+  </div>
+</div>
+
+<!-- ============ 8. SHIFT SUMMARY ============ -->
+<h2><span class="num">8</span>Что меняется в цифрах</h2>
+<div class="kv">
+  <div>Холст, альбомный планшет</div><div>80 % ширины и −20 % высоты → <b>вся площадь минус рельс 64 dp</b></div>
+  <div>Постоянные полосы над холстом</div><div>шапка + 4 вкладки + ряд кнопок + сводка = 4 полосы → <b>0 полос</b></div>
+  <div>«Новый заказ» → холст</div><div>≈ 7 касаний → <b>2</b></div>
+  <div>Настроить шов</div><div>3 касания → <b>1</b></div>
+  <div>Сохранить PDF</div><div>2 касания → <b>1</b></div>
+  <div>Выбор объекта</div><div>диалог-список 11 строк → <b>сетка плиток</b></div>
+  <div>Выбор доп. формы</div><div>выпадающий список 17 пунктов → <b>сетка по 4 группам</b></div>
+</div>
+
+</div>
+</body>
+</html>

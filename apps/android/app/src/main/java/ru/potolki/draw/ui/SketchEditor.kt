@@ -1,0 +1,1266 @@
+package ru.potolki.draw.ui
+
+import android.content.res.Configuration
+import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.launch
+import ru.potolki.draw.R
+import ru.potolki.draw.document.*
+import ru.potolki.draw.geometry.*
+import ru.potolki.draw.measurement.RangefinderController
+import ru.potolki.draw.production.*
+import ru.potolki.draw.ui.components.*
+import ru.potolki.draw.ui.theme.Sizes
+import kotlin.math.abs
+
+private enum class Placement { None, Object, Note, Cutout }
+private enum class ToolDialog { Template, Replace, Form, FormList, Layers, Clear, ObjectType, Object, Note, Seam, Combine, PolygonCutout, Rangefinder }
+
+/** Keys of the tools shown on the rail / bottom bar and in the overflow menu. */
+private object ToolKey {
+    const val Shape = "shape"
+    const val Ruler = "ruler"
+    const val Forms = "forms"
+    const val Seam = "seam"
+    const val Cut = "cut"
+    const val Object = "object"
+    const val Note = "note"
+    const val Undo = "undo"
+    const val Redo = "redo"
+    const val Pdf = "pdf"
+    const val More = "more"
+}
+
+/**
+ * The ceiling drawing screen. It knows only its own ceiling and the other ceilings of the same
+ * order; storing and navigating live one level up, in the order screen.
+ */
+@Composable
+internal fun SketchEditor(
+    document: DrawingDocument,
+    orderCeilings: List<DrawingDocument>,
+    catalog: MaterialCatalog,
+    onCatalogSave: (MaterialCatalog) -> Boolean,
+    onDocumentChange: (DrawingDocument) -> Unit,
+    onMoveToCeiling: (CeilingDestination, DrawingDocument?) -> Boolean,
+    onBack: () -> Unit,
+) {
+    // Keep the connection while replacing the room-specific editor and its input state.
+    var receiveDistance by remember { mutableStateOf<(Double) -> Unit>({}) }
+    val rangefinder = rememberRangefinder { receiveDistance(it) }
+    key(document.id) {
+        CeilingSketchEditor(
+            document, orderCeilings, catalog, onCatalogSave, onDocumentChange, onMoveToCeiling, onBack, rangefinder,
+            setDistanceReceiver = { receiveDistance = it },
+        )
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+private fun CeilingSketchEditor(
+    document: DrawingDocument,
+    orderCeilings: List<DrawingDocument>,
+    catalog: MaterialCatalog,
+    onCatalogSave: (MaterialCatalog) -> Boolean,
+    onDocumentChange: (DrawingDocument) -> Unit,
+    onMoveToCeiling: (CeilingDestination, DrawingDocument?) -> Boolean,
+    onBack: () -> Unit,
+    rangefinder: RangefinderController,
+    setDistanceReceiver: ((Double) -> Unit) -> Unit,
+) {
+    val context = LocalContext.current
+    var history by remember(document.id) { mutableStateOf(DrawingHistory(document)) }
+    /** Last state that was explicitly saved; edits stay local until «Сохранить» is pressed. */
+    var lastSaved by remember(document.id) { mutableStateOf(document) }
+    var leaveConfirm by remember(document.id) { mutableStateOf(false) }
+    val doc = history.document
+    val dirty = doc != lastSaved
+    var selection by remember { mutableStateOf<MeasureSelection?>(null) }
+    var showInitial by remember { mutableStateOf(false) }
+    var guided by remember { mutableStateOf<GuidedConstruction?>(null) }
+    var guidedProblem by remember(guided) { mutableStateOf<String?>(null) }
+    var vertex by remember { mutableStateOf<Int?>(null) }
+    var edge by remember { mutableStateOf<Int?>(null) }
+    var dialog by remember { mutableStateOf<ToolDialog?>(null) }
+    var pendingTemplate by remember { mutableStateOf<DrawingContour?>(null) }
+    var place by remember { mutableStateOf(Placement.None) }
+    var position by remember { mutableStateOf<Vec2?>(null) }
+    var editingObject by remember { mutableStateOf<DrawingObject?>(null) }
+    var objectType by remember { mutableStateOf(DrawingObjectKind.SPOTLIGHT) }
+    var pendingCopy by remember { mutableStateOf<DrawingObject?>(null) }
+    var pendingCutout by remember { mutableStateOf<Triple<DrawingEdits.CutoutShape, Double, Double>?>(null) }
+    var anglesVisible by remember { mutableStateOf(false) }
+    var diagonalsVisible by remember { mutableStateOf(true) }
+    var objectsVisible by remember { mutableStateOf(true) }
+    var dimensionsVisible by remember { mutableStateOf(true) }
+    var fit by remember { mutableIntStateOf(0) }
+    var message by remember { mutableStateOf<String?>(null) }
+    var moreOpen by remember { mutableStateOf(false) }
+    var cutOpen by remember { mutableStateOf(false) }
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
+
+    val base = doc.base
+    val points = base?.vertices.orEmpty()
+    val closed = base?.closed == true
+    val measurements = remember(base, doc.contours) { drawingMeasurements(base, doc.contours) }
+    val solved = measurements.solved
+    val displayContour = measurements.contour
+    val display = displayContour?.vertices.orEmpty()
+    val objectWalls = remember(displayContour) { displayContour?.objectWalls().orEmpty() }
+    val cutoutLoops = remember(doc.contours) { doc.contours.filter { it.isCutout }.map { it.vertices } }
+    val netArea = measurements.areaCm2
+    val cutSpec = doc.cutSpec ?: CutSpec()
+    val exportReady = measurements.ready
+    val productionObjects = remember(doc.objects, objectWalls) { doc.objects.map { it.resolveObjectWall(objectWalls) } }
+    val cutResult = remember(exportReady, display, cutoutLoops, cutSpec, productionObjects) {
+        if (exportReady) calculateCut(display, cutoutLoops, cutSpec, productionObjects) else CutResult()
+    }
+    val installation = remember(cutSpec, doc.levels, productionObjects, doc.contours, doc.euroKraabMarks) {
+        buildList {
+            addAll(installationIssues(cutSpec, doc.levels.map { it.heightCm }, productionObjects))
+            if (doc.contours.any { it.closed && !it.isCutout }) {
+                add(InstallationIssue("Вынесите отдельный контур в свой потолок", contour = true))
+            }
+            if (doc.euroKraabMarks.any { it.compensationCm != 0.0 }) {
+                add(InstallationIssue("Проверьте поправку ЕвроKraab на чертеже", contour = true))
+            }
+        }
+    }
+    val cutReady = cutResult.plan != null && installation.isEmpty()
+    val configuredSeams = remember(display, closed, doc.seamSettings, cutoutLoops, cutResult.plan, cutSpec.fabric) {
+        if (cutSpec.fabric != null) return@remember cutResult.plan?.seams.orEmpty().map {
+            DrawingSeam(start = it.start, end = it.end)
+        }
+        val preview = if (closed && doc.seamSettings.offsetsCm.isNotEmpty()) {
+            SeamGeometry.preview(display, doc.seamSettings, cutoutLoops)
+        } else null
+        preview?.segments.orEmpty().map {
+            DrawingSeam(start = it.start, end = it.end)
+        }
+    }
+    val outputDocument = remember(doc, configuredSeams) {
+        doc.copy(seams = if (cutSpec.fabric != null) configuredSeams else doc.seams + configuredSeams)
+    }
+    val count = points.size
+    val curvedEdges = base?.curvedEdges.orEmpty()
+    val constructionNames = remember(base) { base?.constructionVertexNames.orEmpty() }
+    val conflict = measurements.conflict
+    val measurementIssue = remember(solved) {
+        solved?.let { largestMeasurementIssue(it.residuals, it.angleResiduals) }
+    }
+    val pdf = rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("application/pdf")) { uri ->
+        if (uri != null) {
+            message = runCatching {
+                requireNotNull(context.contentResolver.openOutputStream(uri)).use { DrawingPdfExport.write(outputDocument, display, it) }
+                "PDF сохранён"
+            }.getOrElse { "Не удалось сохранить PDF" }
+        }
+    }
+
+    fun commit(next: DrawingDocument) {
+        // Правки живут в памяти до явного сохранения — автосохранения нет.
+        history = history.edit(next)
+    }
+    fun save() {
+        onDocumentChange(history.document)
+        lastSaved = history.document
+        message = null
+    }
+    fun goBack() {
+        if (dirty) leaveConfirm = true else onBack()
+    }
+    fun show(mode: MeasureMode) {
+        if (!closed) { message = "Сначала замкните контур касанием вершины A"; return }
+        if (curvedEdges.isNotEmpty()) {
+            message = "Для правки исходных промеров восстановите контур из истории форм."
+            return
+        }
+        if (mode == MeasureMode.Steps && base?.measuredSides?.size != count) {
+            message = "Для пошагового построения сначала введите все стороны"
+            return
+        }
+        if (mode == MeasureMode.Diagonal && count < 4) return
+        place = Placement.None
+        message = null
+        showInitial = false
+        guided = null
+        if (mode == MeasureMode.Steps) {
+            selection = null
+            guided = GuidedConstruction(display)
+            return
+        }
+        selection = MeasureSelection(mode, if (mode == MeasureMode.Side) edge ?: 0 else vertex ?: 0).let {
+            if (mode == MeasureMode.Diagonal) MeasureSelection(mode) else it
+        }
+    }
+    fun saveContour(contour: DrawingContour) = commit(doc.copy(base = contour))
+    fun replaceDrawing(contour: DrawingContour?) {
+        commit(doc.replaceDrawingContent(contour))
+        pendingTemplate = null
+        selection = contour?.takeIf { !it.fixedGeometry }?.let { MeasureSelection(MeasureMode.Side) }
+        showInitial = false
+        vertex = null
+        edge = null
+        guided = null
+        dialog = null
+        place = Placement.None
+        pendingCopy = null
+        pendingCutout = null
+        position = null
+        editingObject = null
+        message = null
+        fit++
+    }
+    fun applyContourForm(name: String, vertices: List<Vec2>, preliminarySource: Boolean = false, newCurves: Set<Int> = emptySet()) {
+        DrawingEdits.validateCutouts(vertices, doc.contours.filter { it.isCutout }.map { it.vertices })
+        val original = requireNotNull(base)
+        val modified = DrawingContour(
+            vertices = vertices,
+            closed = true,
+            measuredSides = vertices.indices.associateWith { vertices[it].dist(vertices[(it + 1) % vertices.size]) },
+            fixedGeometry = true,
+            curvedEdges = newCurves + if (name == "Сдвиг стены") original.curvedEdges else carryCurveSegments(display, original.curvedEdges, vertices),
+            hasPreliminaryCompensation = original.hasPreliminaryCompensation || name == "АнтиЛинза" || preliminarySource,
+        )
+        val updated = doc.withContourEdit(name, original.copy(vertices = display), modified, sameVertexOrder = name == "Сдвиг стены")
+        val detached = updated.formHistory.last().wallChanges.count { it.before.wallPlacement != null && it.after.wallPlacement == null }
+        message = buildList {
+            if (detached > 0) add("Объекты без привязки: $detached. Их положение на плане сохранено.")
+            if (doc.seamSettings.offsetsCm.isNotEmpty() && updated.seamSettings.offsetsCm.isEmpty()) {
+                add("Опора шва исчезла. Выберите новую в разделе «Швы».")
+            }
+        }.joinToString(" ").ifEmpty { null }
+        commit(updated)
+        selection = null
+        vertex = null
+        edge = null
+    }
+    fun undo(redo: Boolean = false) {
+        history = if (redo) history.redo() else history.undo()
+        if (doc.base?.id != history.document.base?.id) fit++
+        selection = null
+        guided = null
+        place = Placement.None
+        pendingCopy = null
+        pendingCutout = null
+        vertex = null
+        edge = null
+        message = null
+    }
+    fun tapBlank(p: Vec2) {
+        when (place) {
+            Placement.None -> if (!closed && selection == null && points.size < 60) {
+                saveContour((base ?: DrawingContour()).copy(vertices = points + p))
+            }
+            Placement.Object, Placement.Note -> {
+                val copy = pendingCopy
+                if (place == Placement.Object && copy != null) {
+                    commit(doc.copy(objects = doc.objects + copy.moveObjectTo(p, objectWalls)))
+                    pendingCopy = null
+                    place = Placement.None
+                    return
+                }
+                position = p
+                editingObject = null
+                dialog = if (place == Placement.Object) ToolDialog.Object else ToolDialog.Note
+            }
+            Placement.Cutout -> pendingCutout?.let { (kind, a, b) ->
+                try {
+                    val cutout = DrawingEdits.placeCutout(display, kind, p, a, b, doc.contours.filter { it.isCutout }.map { it.vertices })
+                    val curved = if (kind == DrawingEdits.CutoutShape.RECTANGLE) emptySet() else cutout.indices.toSet()
+                    commit(doc.copy(contours = doc.contours + DrawingContour(name = "Вырез", vertices = cutout,
+                        closed = true, isCutout = true, curvedEdges = curved)))
+                    place = Placement.None
+                    pendingCutout = null
+                    message = null
+                } catch (e: IllegalArgumentException) {
+                    message = e.message ?: "Нельзя разместить вырез здесь"
+                }
+            }
+        }
+    }
+    fun measureCommit(item: MeasureSelection, value: Double?, advance: Boolean = true) {
+        val contour = base ?: return
+        if (item.index !in points.indices) return
+        val next = when (item.mode) {
+            MeasureMode.Side -> contour.copy(measuredSides = if (value == null) contour.measuredSides - item.index else contour.measuredSides + (item.index to value))
+            MeasureMode.Angle, MeasureMode.Steps -> contour.copy(measuredAngles = if (value == null) contour.measuredAngles - item.index else contour.measuredAngles + (item.index to value))
+            MeasureMode.Diagonal -> contour.copy(diagonals = contour.diagonals.filterNot {
+                minOf(it.from, it.to) == item.index && maxOf(it.from, it.to) == item.other
+            } +
+                listOfNotNull(value?.let { Diagonal(item.index, item.other, it) }))
+        }
+        val updated = if (next != contour) next.copy(fixedGeometry = false) else next
+        if (updated != contour) saveContour(updated)
+        message = null
+        if (!advance) return
+        if (value == null) return
+        var nextTarget = nextUnmeasured(updated, item)
+        if (nextTarget != null && item.mode != MeasureMode.Side && !exportReady &&
+            drawingMeasurements(updated, doc.contours).ready
+        ) nextTarget = null
+        selection = nextTarget
+        if (selection == null) showInitial = false
+    }
+    SideEffect {
+        setDistanceReceiver { length ->
+            val active = selection
+            if (active != null && (active.mode == MeasureMode.Side || active.mode == MeasureMode.Diagonal) &&
+                (dialog == null || dialog == ToolDialog.Rangefinder) &&
+                !drawerState.isOpen && drawerState.targetValue == DrawerValue.Closed
+            ) {
+                if (dialog == ToolDialog.Rangefinder) dialog = null
+                measureCommit(active, length)
+            }
+        }
+    }
+
+    BackHandler {
+        when {
+            cutOpen -> cutOpen = false
+            selection != null -> { selection = null; showInitial = false }
+            place != Placement.None -> { place = Placement.None; pendingCopy = null; pendingCutout = null }
+            guided != null -> guided = null
+            else -> goBack()
+        }
+    }
+
+    val status = when (place) {
+        Placement.Object -> "Коснитесь места установки объекта"
+        Placement.Note -> "Коснитесь места для подписи"
+        Placement.Cutout -> message ?: "Укажите центр выреза на холсте"
+        Placement.None -> message ?: solved?.problem ?: if (solved?.selfIntersecting == true) "Контур пересекает себя" else when {
+            points.isEmpty() -> "Коснитесь холста, чтобы поставить первую точку"
+            !closed && count >= 3 -> "Контур открыт"
+            !closed -> "Добавьте следующую вершину"
+            !measurements.cutoutsValid -> "После изменения контура проверьте расположение вырезов"
+            conflict -> measurementIssue?.let { "Промеры не сходятся\n${it.label(count)}" }
+                ?: "Промеры не сходятся"
+            !exportReady -> "Не хватает промеров"
+            else -> null
+        }
+    }
+    val suggestion = measurements.suggestion
+    val cornerCount = if (curvedEdges.isEmpty()) count else points.indices.count { base?.showsAngle(it) == true }
+
+    val visibleObjects = if (objectsVisible) productionObjects else emptyList()
+    val profileMarks = doc.euroKraabMarks.filter { it.contourId == base?.id && it.from in display.indices && it.to in display.indices }
+    val objectGraphics = visibleObjects.filter { it.outlineKind == ObjectOutlineKind.ROUND }.map {
+        val style = when (it.kind) {
+            DrawingObjectKind.SPOTLIGHT, DrawingObjectKind.CHANDELIER -> SketchCanvasObjectStyle.Light
+            DrawingObjectKind.VENT -> SketchCanvasObjectStyle.Vent
+            DrawingObjectKind.PIPE -> SketchCanvasObjectStyle.Pipe
+            else -> SketchCanvasObjectStyle.Fixture
+        }
+        SketchCanvasObject(it.position, objectLabel(it.kind), style, it.diameterCm, it.rotationDeg)
+    } + (if (objectsVisible) doc.notes.map { SketchCanvasObject(it.position, it.text, SketchCanvasObjectStyle.Note) } else emptyList()) +
+        doc.levels.map { SketchCanvasObject((it.start + it.end) * 0.5, "Перепад ${fmt(it.heightCm)} см", SketchCanvasObjectStyle.Note) } +
+        profileMarks.map { mark ->
+            val correction = mark.compensationCm.takeIf { value -> value != 0.0 }
+                ?.let { value -> " ${if (value > 0) "+" else "−"}${fmt(abs(value))} см" }.orEmpty()
+            SketchCanvasObject(
+                (display[mark.from] + display[mark.to]) * 0.5,
+                "ЕвроKraab ${vertexName(mark.from)} → ${vertexName(mark.to)}$correction",
+                SketchCanvasObjectStyle.Note,
+            )
+        }
+    val objectPaths = visibleObjects.mapNotNull {
+        when (it.outlineKind) {
+            ObjectOutlineKind.LINE -> it.axisEndpoints().let { (a, b) -> SketchCanvasPath(listOf(a, b), style = SketchCanvasPathStyle.Object) }
+            ObjectOutlineKind.RECTANGLE -> SketchCanvasPath(it.outlineVertices(), true, SketchCanvasPathStyle.Object)
+            ObjectOutlineKind.ROUND -> null
+        }
+    }
+    val guide = guided
+
+    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val drawerScope = rememberCoroutineScope()
+    val activeMeasure = selection?.takeIf { it.index in points.indices }
+    val panelOpen = cutOpen || activeMeasure != null
+
+    fun closeMeasurements() {
+        selection = null
+        showInitial = false
+    }
+
+    fun closeContour() {
+        if (base == null) return
+        saveContour(base.copy(closed = true))
+        message = null
+        showInitial = false
+        selection = MeasureSelection(MeasureMode.Side)
+    }
+
+    val canEdit = guided == null
+    val railTools = listOf(
+        ToolItem(ToolKey.Shape, "Фигура", R.drawable.ic_shape, enabled = canEdit),
+        ToolItem(ToolKey.Ruler, "Размеры", R.drawable.ic_ruler, enabled = canEdit, selected = activeMeasure != null),
+        ToolItem(ToolKey.Forms, "Формы", R.drawable.ic_layers, enabled = closed && canEdit),
+        ToolItem(ToolKey.Seam, "Швы", R.drawable.ic_seam, enabled = closed && canEdit),
+        ToolItem(ToolKey.Cut, "Раскрой", R.drawable.ic_tag, enabled = canEdit, selected = cutOpen),
+        ToolItem(ToolKey.Object, "Объекты", R.drawable.ic_object, enabled = canEdit),
+        ToolItem(ToolKey.Note, "Подсказка", R.drawable.ic_note, enabled = canEdit),
+        ToolItem(ToolKey.Undo, "Отменить", R.drawable.ic_undo, enabled = history.canUndo),
+        ToolItem(ToolKey.Redo, "Вернуть", R.drawable.ic_redo, enabled = history.canRedo),
+        ToolItem(ToolKey.Pdf, "PDF", R.drawable.ic_pdf, enabled = exportReady),
+        ToolItem(ToolKey.More, "Ещё", R.drawable.ic_more),
+    )
+    val bottomTools = listOf(
+        ToolItem(ToolKey.Shape, "Фигура", R.drawable.ic_shape, enabled = canEdit),
+        ToolItem(ToolKey.Ruler, "Размеры", R.drawable.ic_ruler, enabled = canEdit, selected = activeMeasure != null),
+        ToolItem(ToolKey.Forms, "Формы", R.drawable.ic_layers, enabled = closed && canEdit),
+        ToolItem(ToolKey.Object, "Объекты", R.drawable.ic_object, enabled = canEdit),
+        ToolItem(ToolKey.Cut, "Раскрой", R.drawable.ic_tag, enabled = canEdit, selected = cutOpen),
+        ToolItem(ToolKey.More, "Ещё", R.drawable.ic_more),
+    )
+
+    fun onTool(key: String) {
+        if (key != ToolKey.Cut && !(key == ToolKey.Seam && cutSpec.fabric != null)) cutOpen = false
+        when (key) {
+            ToolKey.Shape -> dialog = ToolDialog.Template
+            ToolKey.Ruler -> if (activeMeasure != null) closeMeasurements() else {
+                show(MeasureMode.Side)
+                if (selection != null && edge == null && suggestion != null) selection = suggestion
+            }
+            ToolKey.Forms -> dialog = ToolDialog.Form
+            ToolKey.Seam -> {
+                closeMeasurements()
+                place = Placement.None
+                if (cutSpec.fabric == null) dialog = ToolDialog.Seam else cutOpen = true
+            }
+            ToolKey.Cut -> {
+                closeMeasurements()
+                place = Placement.None
+                pendingCopy = null
+                pendingCutout = null
+                cutOpen = !cutOpen
+            }
+            ToolKey.Object -> { selection = null; pendingCopy = null; place = Placement.None; dialog = ToolDialog.ObjectType }
+            ToolKey.Note -> { selection = null; place = Placement.Note }
+            ToolKey.Undo -> undo()
+            ToolKey.Redo -> undo(true)
+            ToolKey.Pdf -> if (exportReady) pdf.launch(DrawingPdfExport.suggestedFilename(doc))
+            ToolKey.More -> moreOpen = true
+        }
+    }
+
+    fun onMore(action: String) {
+        moreOpen = false
+        when (action) {
+            "steps" -> show(MeasureMode.Steps)
+            "layers" -> dialog = ToolDialog.Layers
+            "fit" -> fit++
+            "pdf" -> if (exportReady) pdf.launch(DrawingPdfExport.suggestedFilename(doc))
+            "clear" -> dialog = ToolDialog.Clear
+            "seam" -> onTool(ToolKey.Seam)
+            "note" -> { selection = null; place = Placement.Note }
+            "undo" -> undo()
+            "redo" -> undo(true)
+        }
+    }
+
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        gesturesEnabled = orderCeilings.size > 1 || drawerState.isOpen,
+        drawerContent = {
+            CeilingDrawer(
+                open = drawerState.isOpen,
+                current = doc,
+                currentMeasurements = measurements,
+                ceilings = orderCeilings,
+                dirty = dirty,
+                onClose = { drawerScope.launch { drawerState.close() } },
+                onMove = onMoveToCeiling,
+                onRename = { title -> commit(history.document.copy(title = title)) },
+            )
+        },
+    ) {
+        val canvasContent: @Composable (Modifier) -> Unit = { modifier ->
+            SketchCanvas(
+                    vertices = guide?.points ?: if (selection != null && showInitial) points else display,
+                    curvedEdges = curvedEdges,
+                    vertexNames = constructionNames,
+                    closed = closed, modifier = modifier,
+                    emptyHint = null,
+                    sides = (0 until count).map { base?.measuredSides?.get(it) },
+                    angles = when {
+                        selection != null && showInitial && closed -> SketchGeometry.interiorAnglesDeg(points)
+                        curvedEdges.isNotEmpty() && displayContour != null -> displayContour.angles.map { it.computedDeg }
+                        else -> solved?.interiorAnglesDeg
+                    },
+                    jointTangents = if (curvedEdges.isEmpty()) emptyMap() else displayContour?.jointTangents.orEmpty(),
+                    showAngles = anglesVisible,
+                    diagonals = if (diagonalsVisible) base?.diagonals.orEmpty() else emptyList(),
+                    objects = objectGraphics,
+                    extraContours = doc.contours.map {
+                        SketchCanvasPath(it.vertices, it.closed, if (it.isCutout) SketchCanvasPathStyle.Cutout else SketchCanvasPathStyle.Contour)
+                    } + objectPaths + doc.levels.map { SketchCanvasPath(listOf(it.start, it.end)) } +
+                        listOfNotNull(guide?.let { SketchCanvasPath(it.triangle, true, SketchCanvasPathStyle.Seam) }) + outputDocument.seams.map {
+                        SketchCanvasPath(listOf(it.start, it.end), style = SketchCanvasPathStyle.Seam)
+                    },
+                    selectedVertex = if (activeMeasure == null) vertex
+                        else activeMeasure.takeIf { it.mode == MeasureMode.Angle || it.mode == MeasureMode.Steps }?.index,
+                    selectedSide = if (activeMeasure == null) edge
+                        else activeMeasure.takeIf { it.mode == MeasureMode.Side }?.index,
+                    selectedDiagonal = selection?.takeIf { it.mode == MeasureMode.Diagonal }?.let { it.index to it.other },
+                    fitKey = fit to panelOpen,
+                    selectGeometry = place == Placement.None && guide == null, showDimensions = dimensionsVisible,
+                    onBlankTap = { point -> if (guided == null) tapBlank(point) },
+                    objectAt = { point, maxDistance ->
+                        if (selection != null) null else visibleObjects.minByOrNull { it.hitDistanceCm(point) }
+                            ?.takeIf { it.hitDistanceCm(point) <= maxDistance }?.id
+                    },
+                    onObjectTap = { id ->
+                        visibleObjects.firstOrNull { it.id == id }?.let { hit ->
+                            editingObject = hit
+                            position = hit.position
+                            dialog = ToolDialog.Object
+                        }
+                    },
+                    onObjectDragEnd = { id, delta ->
+                        val original = visibleObjects.firstOrNull { it.id == id }
+                        if (original != null) {
+                            val moved = original.moveObjectTo(original.position + delta, objectWalls)
+                            commit(doc.copy(objects = doc.objects.map { if (it.id == id) moved else it }))
+                        }
+                    },
+                    onVertexTap = { i ->
+                        if (!closed && i == 0 && count >= 3 && base != null) {
+                            closeContour()
+                        } else {
+                            edge = null
+                            vertex = i
+                            if (selection?.mode == MeasureMode.Angle || selection?.mode == MeasureMode.Steps) selection = selection?.copy(index = i)
+                        }
+                    },
+                    onSideTap = { i ->
+                        edge = i
+                        vertex = null
+                        if (closed && curvedEdges.isEmpty()) {
+                            if (selection == null) showInitial = false
+                            selection = MeasureSelection(MeasureMode.Side, i)
+                            message = null
+                        }
+                    },
+                    onVertexDragEnd = if (base != null && curvedEdges.isEmpty() && place == Placement.None && selection == null) { i, p ->
+                        saveContour(base.copy(vertices = display.mapIndexed { j, old -> if (i == j) p else old }, fixedGeometry = false))
+                    } else null
+            )
+        }
+
+        val panelContent: @Composable (Modifier) -> Unit = { modifier ->
+            if (cutOpen) {
+                CuttingPanel(
+                    modifier, cutSpec, cutResult, exportReady, cutReady, installation, productionObjects,
+                    doc.levels, display.firstOrNull(), catalog, onCatalogSave,
+                    onUpdate = { commit(doc.copy(cutSpec = it)) },
+                    onObjectUpdate = { updated ->
+                        commit(doc.copy(objects = doc.objects.map {
+                            // Keep source wall-placement coordinates and update the installation data.
+                            if (it.id != updated.id) it else {
+                                val node = it.copy(
+                                    attributes = it.attributes - installationAttributes + updated.attributes.filterKeys { key -> key in installationAttributes },
+                                )
+                                if (node.kind == DrawingObjectKind.CORNICE) node.withDimensions(node.widthCm, updated.depthCm) else node
+                            }
+                        }))
+                    },
+                    onSurvey = {
+                        cutOpen = false
+                        show(MeasureMode.Side)
+                        if (selection != null) selection = measurementIssue?.target ?: suggestion ?: selection
+                    },
+                    onRecommend = {
+                        val finish = cutSpec.fabric?.finish
+                        val matching = catalog.fabrics.filter { finish == null || it.finish.equals(finish, ignoreCase = true) }
+                        val recommendation = recommendCut(display, cutoutLoops, cutSpec, matching, productionObjects)
+                        recommendation?.let { commit(doc.copy(cutSpec = cutSpec.copy(fabric = it.fabric, manual = null))) }
+                        recommendation != null
+                    },
+                    onClose = { cutOpen = false },
+                )
+            } else if (activeMeasure != null) {
+                val item = activeMeasure
+                val i = item.index
+                fun savedValue(target: MeasureSelection): Double? = when (target.mode) {
+                    MeasureMode.Side -> base?.measuredSides?.get(target.index)
+                    MeasureMode.Diagonal -> base?.diagonals?.firstOrNull {
+                        minOf(it.from, it.to) == target.index && maxOf(it.from, it.to) == target.other
+                    }?.lengthCm
+                    else -> base?.measuredAngles?.get(target.index)
+                }
+                val previewPoints = if (showInitial) points else display
+                val actual = when (item.mode) {
+                    MeasureMode.Side -> previewPoints[i].dist(previewPoints[(i + 1) % count])
+                    MeasureMode.Diagonal -> previewPoints.getOrNull(item.other)?.let { previewPoints[i].dist(it) }
+                    else -> if (showInitial) SketchGeometry.interiorAnglesDeg(points).getOrNull(i) else solved?.interiorAnglesDeg?.getOrNull(i)
+                }
+                val panelScroll = rememberScrollState()
+                key(item.mode, item.index, item.other) {
+                    MeasureSheet(
+                        item, count, savedValue(item), actual, { selection = it },
+                        { measureCommit(item, it) }, { measureCommit(item, it, advance = false) },
+                        { closeMeasurements() }, showInitial, { showInitial = it }, { savedValue(it) },
+                        onRangefinder = { dialog = ToolDialog.Rangefinder },
+                        scrollState = panelScroll,
+                        modifier = modifier,
+                    )
+                }
+            }
+        }
+
+        Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+            if (landscape) ToolRail(railTools, { onTool(it) }, separatorsAfter = setOf(6, 8))
+            Column(Modifier.weight(1f).fillMaxHeight()) {
+                Surface {
+                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton({ goBack() }) { Text("‹ Заказ") }
+                            TextButton(
+                                onClick = { drawerScope.launch { drawerState.open() } },
+                                modifier = Modifier.weight(1f),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    Column(Modifier.weight(1f)) {
+                                        Text(doc.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        if (dirty || doc.hasDrawingContent) {
+                                            Text(
+                                                if (dirty) "Не сохранено" else "Сохранено",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                    }
+                                    Icon(
+                                        painterResource(R.drawable.ic_chevron_down),
+                                        contentDescription = "Потолки заказа",
+                                        modifier = Modifier.size(20.dp),
+                                    )
+                                }
+                            }
+                            Button({ save() }, enabled = dirty) { Text("Сохранить") }
+                        }
+                        val canSuggest = message == null && place == Placement.None && guide == null && !cutOpen &&
+                            activeMeasure == null && suggestion != null
+                        val showStatus = status != null && !canSuggest &&
+                            (activeMeasure == null || conflict || solved?.problem != null || message != null)
+                        val showSummary = exportReady && !panelOpen && place == Placement.None && guide == null
+                        if (canSuggest || showStatus || showSummary) {
+                            Row(
+                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                val statusText = when {
+                                    canSuggest -> "Стороны ${base?.measuredSides?.size ?: 0} из $count"
+                                    showSummary -> "${measurements.areaLabel} · ${fmt(measurements.perimeterCm / 100)} м · $cornerCount ${pluralForm(cornerCount, "угол", "угла", "углов")}\n" +
+                                        if (cutReady) "Раскрой рассчитан" else "Замер готов"
+                                    else -> status.orEmpty()
+                                }
+                                Text(
+                                    statusText, Modifier.weight(1f).padding(vertical = 6.dp),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = if (conflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                                )
+                                when {
+                                    place != Placement.None -> TextButton({
+                                        place = Placement.None
+                                        pendingCopy = null
+                                        pendingCutout = null
+                                        message = null
+                                    }) { Text("Отмена") }
+                                    !closed && count >= 3 -> TextButton({ closeContour() }) { Text("Замкнуть контур") }
+                                    canSuggest && suggestion != null -> TextButton({
+                                        showInitial = false
+                                        selection = suggestion
+                                    }) { Text(suggestion.measurePrompt(count)) }
+                                    conflict && measurementIssue != null && guide == null && !cutOpen && activeMeasure != measurementIssue.target -> TextButton({
+                                        showInitial = false
+                                        vertex = null
+                                        edge = null
+                                        selection = measurementIssue.target
+                                        message = null
+                                    }) { Text("Перемерить") }
+                                    showSummary -> TextButton({ onTool(ToolKey.Pdf) }) { Text("Сохранить PDF") }
+                                }
+                            }
+                        }
+                        if (showSummary && showStatus) {
+                            Text(
+                                status.orEmpty(), Modifier.padding(start = 8.dp, bottom = 8.dp),
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                    }
+                }
+                BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
+                    if (maxWidth >= 640.dp && panelOpen) {
+                        Row(Modifier.fillMaxSize()) {
+                            canvasContent(Modifier.weight(1f).fillMaxHeight())
+                            VerticalDivider()
+                            panelContent(Modifier.width(360.dp).fillMaxHeight())
+                        }
+                    } else {
+                        val maxPanelHeight = maxHeight * 0.60f
+                        Column(Modifier.fillMaxSize()) {
+                            canvasContent(Modifier.weight(1f).fillMaxWidth())
+                            if (panelOpen) {
+                                HorizontalDivider()
+                                panelContent(Modifier.fillMaxWidth().heightIn(max = maxPanelHeight))
+                            }
+                        }
+                    }
+                }
+                if (!landscape && !panelOpen) BottomToolBar(bottomTools, { onTool(it) })
+            }
+        }
+    }
+
+    if (moreOpen) {
+        AlertDialog(
+            onDismissRequest = { moreOpen = false },
+            title = { Text("Ещё") },
+            text = {
+                Column(Modifier.verticalScroll(rememberScrollState())) {
+                    if (!landscape) {
+                        MoreAction("Шов", closed && canEdit) { onMore("seam") }
+                        MoreAction("Подсказка", canEdit) { onMore("note") }
+                        MoreAction("Отменить", history.canUndo) { onMore("undo") }
+                        MoreAction("Вернуть", history.canRedo) { onMore("redo") }
+                    }
+                    MoreAction("По шагам", canEdit) { onMore("steps") }
+                    MoreAction("Слои отображения", true) { onMore("layers") }
+                    MoreAction("Отцентрировать", true) { onMore("fit") }
+                    MoreAction("Сохранить PDF", exportReady) { onMore("pdf") }
+                    MoreAction("Очистить чертёж", doc.hasDrawingContent) { onMore("clear") }
+                }
+            },
+            confirmButton = { TextButton({ moreOpen = false }) { Text("Закрыть") } },
+        )
+    }
+
+    // Выход из редактора с несохранёнными изменениями — спросить подтверждение.
+    if (leaveConfirm) {
+        AlertDialog(
+            onDismissRequest = { leaveConfirm = false },
+            title = { Text("Выйти без сохранения?") },
+            text = { Text("В чертеже есть несохранённые изменения. Если выйти сейчас, они будут потеряны.") },
+            dismissButton = { TextButton({ leaveConfirm = false }) { Text("Отмена") } },
+            confirmButton = {
+                TextButton({
+                    leaveConfirm = false
+                    onBack()
+                }) { Text("Выйти без сохранения") }
+            },
+        )
+    }
+
+    // Панель пошагового построения.
+    if (guide != null) GuidedConstructionPanel(guide, guidedProblem, onAnswer = { accepted ->
+        if (!accepted) {
+            guided = guide.alternate()
+        } else if (guide.hasNext) {
+            guided = guide.advance()
+        } else {
+            if (base != null) {
+                val problem = guide.completionProblem(base, cutoutLoops)
+                if (problem != null) {
+                    guidedProblem = problem
+                } else {
+                    if (guide.points != display) saveContour(base.copy(vertices = guide.points))
+                    guided = null
+                }
+            }
+        }
+    }, onBack = { guided = guide.back() }, onCancel = { guided = null })
+
+    when (dialog) {
+        ToolDialog.Template -> TemplateDialog({ dialog = null }) { type, a, b ->
+            val shape = when (type) {
+                "Прямоугольник" -> DrawingForms.rectangle(a, b)
+                "Эллипс" -> DrawingForms.ellipse(a, b)
+                "Круг" -> DrawingForms.ellipse(a, a)
+                else -> DrawingForms.regularPolygon(a.toInt(), b)
+            }
+            val measured = if (type == "По размеру") emptyMap() else shape.indices.associateWith { shape[it].dist(shape[(it + 1) % shape.size]) }
+            val angleMap = if (type == "Прямоугольник") shape.indices.associateWith { 90.0 } else emptyMap()
+            val curves = if (type == "Эллипс" || type == "Круг") shape.indices.toSet() else emptySet()
+            val template = DrawingContour(vertices = shape, closed = true, measuredSides = measured, measuredAngles = angleMap,
+                fixedGeometry = type != "По размеру", curvedEdges = curves)
+            if (doc.hasDrawingContent) {
+                pendingTemplate = template
+                dialog = ToolDialog.Replace
+            } else replaceDrawing(template)
+        }
+        ToolDialog.Replace -> {
+            val dismiss: () -> Unit = { pendingTemplate = null; dialog = null }
+            AlertDialog(onDismissRequest = dismiss, title = { Text("Заменить чертёж?") },
+                text = { Text("Новая фигура заменит текущий контур, вырезы, швы, объекты и заметки. Замену можно отменить в редакторе.") },
+                dismissButton = { TextButton(dismiss) { Text("Отмена") } },
+                confirmButton = { TextButton({ pendingTemplate?.let(::replaceDrawing) }) { Text("Заменить") } })
+        }
+        ToolDialog.Form -> FormDialog(count, vertex, edge, constructionNames, curvedEdges, { dialog = null }) { type, index, a, b, end ->
+            val shape = when (type) {
+                "Дуга стены" -> DrawingForms.bendWall(display, index, a)
+                "АнтиЛинза" -> DrawingForms.antiLens(display, index, a, b)
+                "Плюс потолок" -> {
+                    dialog = ToolDialog.Combine
+                    return@FormDialog
+                }
+                "Вырез многоугольный" -> {
+                    dialog = ToolDialog.PolygonCutout
+                    return@FormDialog
+                }
+                "Добавить точку" -> DrawingEdits.insertPoint(display, index, a)
+                "Удалить угол" -> DrawingEdits.deleteCorner(display, index)
+                "Сдвиг стены" -> DrawingEdits.shiftWall(display, index, a)
+                "Уровень" -> {
+                    require(end in display.indices && end != index && a > 0) { "Укажите разные вершины и положительную высоту" }
+                    val startPoint = display[index]
+                    val endPoint = display[end]
+                    commit(doc.copy(levels = doc.levels + DrawingLevel(startPoint, endPoint, a)))
+                    null
+                }
+                "ЕвроKraab" -> {
+                    require(index in display.indices) { "Выберите сторону контура" }
+                    require(a.isFinite()) { "Введите поправку числом" }
+                    val endIndex = (index + 1) % display.size
+                    commit(doc.copy(euroKraabMarks = doc.euroKraabMarks +
+                        EuroKraabMark(requireNotNull(base).id, index, endIndex, compensationCm = a)))
+                    null
+                }
+                "Вырез прямоугольный", "Вырез круглый", "Вырез эллиптический" -> {
+                    val kind = when (type) {
+                        "Вырез прямоугольный" -> DrawingEdits.CutoutShape.RECTANGLE
+                        "Вырез круглый" -> DrawingEdits.CutoutShape.CIRCLE
+                        else -> DrawingEdits.CutoutShape.ELLIPSE
+                    }
+                    require(a > 0 && b > 0) { "Размеры выреза должны быть положительными" }
+                    pendingCutout = Triple(kind, a, b)
+                    place = Placement.Cutout
+                    message = null
+                    null
+                }
+                "Отдельный прямоугольник" -> {
+                    val center = display.reduce(Vec2::plus) * (1.0 / display.size)
+                    val extra = DrawingForms.rectangle(a, b).map { it + center - Vec2(a / 2, b / 2) }
+                    commit(doc.copy(contours = doc.contours + DrawingContour(name = "Доп. форма", vertices = extra, closed = true)))
+                    null
+                }
+                else -> {
+                    val operation = when (type) {
+                        "Скругление" -> DrawingForms.CornerOperation.ROUND
+                        "Срез" -> DrawingForms.CornerOperation.CHAMFER
+                        "Вырез" -> DrawingForms.CornerOperation.NOTCH
+                        else -> DrawingForms.CornerOperation.EXTENSION
+                    }
+                    DrawingForms.editCorner(display, index, operation, a, b)
+                }
+            }
+            if (shape != null && shape != display) {
+                val added = shape.size - display.size
+                val curves = when (type) {
+                    "Дуга стены" -> (index..index + added).toSet()
+                    "Скругление", "АнтиЛинза" -> (index until index + added).toSet()
+                    else -> emptySet()
+                }
+                applyContourForm(type, shape, newCurves = curves)
+            }
+            selection = null; vertex = null; edge = null; dialog = null
+        }
+        ToolDialog.FormList -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Дополнительные контуры и вырезы") }, text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                doc.contours.forEachIndexed { index, contour ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("${contour.name} ${index + 1}", Modifier.weight(1f))
+                        TextButton({ commit(doc.copy(contours = doc.contours.filterNot { it.id == contour.id })) }) { Text("Удалить") }
+                    }
+                }
+                doc.levels.forEach { level ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text("Перепад ${fmt(level.heightCm)} см", Modifier.weight(1f))
+                        TextButton({ commit(doc.copy(levels = doc.levels.filterNot { it.id == level.id })) }) { Text("Удалить") }
+                    }
+                }
+                doc.euroKraabMarks.forEach { mark ->
+                    val application = displayContour?.euroKraabApplications(listOf(mark))?.singleOrNull()
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        val label = buildString {
+                            append("ЕвроKraab ${vertexName(mark.from)} → ${vertexName(mark.to)}")
+                            when {
+                                mark.contourId != base?.id -> append(" · предыдущий контур")
+                                application == null -> append(" · не сторона, поправка не применяется")
+                                else -> {
+                                    append(": ${fmt(application.nominalCm)} см")
+                                    if (mark.compensationCm != 0.0) append(" → ${fmt(application.productionCm)} см для раскроя")
+                                    if (!application.withinDocumentedLimit) append(" · длиннее ${fmt(EURO_KRAAB_MAX_SIDE_CM)} см")
+                                }
+                            }
+                        }
+                        Text(label, Modifier.weight(1f))
+                        TextButton({ commit(doc.copy(euroKraabMarks = doc.euroKraabMarks.filterNot { it.id == mark.id })) }) { Text("Удалить") }
+                    }
+                }
+                doc.formHistory.asReversed().forEachIndexed { index, change ->
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Text(change.name, Modifier.weight(1f))
+                        TextButton({
+                            commit(doc.removeLastContourEdit(change))
+                            message = null
+                            selection = null
+                            vertex = null
+                            edge = null
+                        }, enabled = index == 0 && base == change.after && runCatching {
+                            val restored = SketchGeometry.solve(change.before.vertices, change.before.measuredSides, change.before.diagonals, change.before.measuredAngles)
+                            DrawingEdits.validateCutouts(restored.vertices, doc.contours.filter { it.isCutout }.map { it.vertices })
+                        }.isSuccess) { Text("Убрать") }
+                    }
+                }
+            }
+        }, confirmButton = { TextButton({ dialog = null }) { Text("Готово") } })
+        ToolDialog.Layers -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Слои чертежа") }, text = {
+            Column {
+                LayerToggle("Размеры", dimensionsVisible) { dimensionsVisible = it }
+                LayerToggle("Углы", anglesVisible) { anglesVisible = it }
+                LayerToggle("Диагонали", diagonalsVisible) { diagonalsVisible = it }
+                LayerToggle("Объекты и подсказки", objectsVisible) { objectsVisible = it }
+            }
+        }, confirmButton = { TextButton({ dialog = null }) { Text("Готово") } })
+        ToolDialog.Clear -> AlertDialog(onDismissRequest = { dialog = null }, title = { Text("Очистить чертёж?") },
+            text = {
+                Text("Контур, объекты и заметки будут удалены. Отменить можно кнопкой «Отменить», пока приложение открыто. " +
+                    "После перезапуска вернуть состояние поможет «Восстановить предыдущую версию» в списке чертежей.")
+            }, dismissButton = { TextButton({ dialog = null }) { Text("Отмена") } },
+            confirmButton = { TextButton({ replaceDrawing(null) }) { Text("Очистить") } })
+        ToolDialog.ObjectType -> ObjectTypeSheet({ dialog = null }) { kind ->
+            objectType = kind
+            place = Placement.Object
+            dialog = null
+        }
+        ToolDialog.Object -> position?.let { point ->
+            val selected = editingObject
+            fun closeObject() { dialog = null; place = Placement.None; editingObject = null }
+            DrawingObjectEditorDialog(
+                position = point, contour = displayContour, existing = selected, objects = doc.objects, initialKind = objectType,
+                onDismiss = ::closeObject,
+                onSave = { edited ->
+                    val existing = doc.objects.any { it.id == edited.id }
+                    commit(doc.copy(objects = if (existing) doc.objects.map { if (it.id == edited.id) edited else it } else doc.objects + edited))
+                    closeObject()
+                },
+                onCopies = { commit(doc.copy(objects = doc.objects + it)); closeObject() },
+                onSaveAll = { commit(doc.copy(objects = doc.objects + it)); closeObject() },
+                onDelete = selected?.let { { commit(doc.copy(objects = doc.objects.filterNot { obj -> obj.id == it.id })); closeObject() } },
+                onPlaceCopy = { copy -> closeObject(); pendingCopy = copy; place = Placement.Object },
+            )
+        }
+        ToolDialog.Note -> TextEntryDialog("Подсказка", "Текст", { dialog = null }) { text ->
+            position?.let { commit(doc.copy(notes = doc.notes + DrawingNote(position = it, text = text))) }
+            dialog = null; place = Placement.None
+        }
+        ToolDialog.Rangefinder -> RangefinderDialog(controller = rangefinder, onDismiss = { dialog = null })
+        ToolDialog.Seam -> SeamSettingsDialog(display, doc.seamSettings, cutoutLoops, constructionNames, curvedEdges, netArea, { dialog = null }) {
+            commit(doc.copy(seamSettings = it))
+            dialog = null
+        }
+        ToolDialog.Combine, ToolDialog.PolygonCutout -> {
+            val cutout = dialog == ToolDialog.PolygonCutout
+            CombineCeilingsDialog(orderCeilings.filter { it.id != doc.id }, cutout, { dialog = null }) { source, x, y, angle ->
+                val sketch = requireNotNull(source.base)
+                val sourceFit = SketchGeometry.solve(sketch.vertices, sketch.measuredSides, sketch.diagonals, sketch.measuredAngles)
+                require(sourceFit.problem == null && (sketch.fixedGeometry || sourceFit.remainingDegreesOfFreedom == 0) &&
+                    sourceFit.maxResidualCm <= SketchGeometry.TOLERANCE_CM && sourceFit.maxResidualDeg <= SketchGeometry.TOLERANCE_DEG) {
+                    "Сначала завершите построение второго потолка"
+                }
+                require(exportReady) { "Сначала завершите построение текущего потолка" }
+                val radians = Math.toRadians(angle)
+                val axis = Vec2(kotlin.math.cos(radians), kotlin.math.sin(radians))
+                val origin = sourceFit.vertices.first()
+                val anchor = display.first() + Vec2(x, y)
+                val positioned = sourceFit.vertices.map { point ->
+                    val relative = point - origin
+                    anchor + Vec2(relative.x * axis.x - relative.y * axis.y, relative.x * axis.y + relative.y * axis.x)
+                }
+                if (cutout) {
+                    DrawingEdits.validateCutouts(display, doc.contours.filter { it.isCutout }.map { it.vertices } + listOf(positioned))
+                    val opening = DrawingContour(
+                        name = source.title,
+                        vertices = positioned,
+                        closed = true,
+                        isCutout = true,
+                        hasPreliminaryCompensation = sketch.hasPreliminaryCompensation,
+                        curvedEdges = sketch.curvedEdges,
+                    )
+                    commit(doc.copy(contours = doc.contours + opening))
+                } else {
+                    val combined = CeilingUnion.combine(display, positioned)
+                    applyContourForm("Плюс потолок", combined, sketch.hasPreliminaryCompensation,
+                        carryCurveSegments(positioned, sketch.curvedEdges, combined))
+                }
+                fit++
+                dialog = null
+            }
+        }
+        null -> Unit
+    }
+}
+
+private fun objectLabel(kind: DrawingObjectKind): String = kind.displayName
+
+@Composable
+private fun MoreAction(label: String, enabled: Boolean = true, onClick: () -> Unit) {
+    TextButton(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text(label, textAlign = androidx.compose.ui.text.style.TextAlign.Start, modifier = Modifier.fillMaxWidth())
+    }
+}
+
+private fun objectIcon(kind: DrawingObjectKind): Int = when (kind) {
+    DrawingObjectKind.SPOTLIGHT -> R.drawable.ic_spotlight
+    DrawingObjectKind.CHANDELIER -> R.drawable.ic_chandelier
+    DrawingObjectKind.VENT -> R.drawable.ic_vent
+    DrawingObjectKind.PIPE -> R.drawable.ic_pipe
+    DrawingObjectKind.DOOR -> R.drawable.ic_door
+    DrawingObjectKind.WINDOW -> R.drawable.ic_window
+    DrawingObjectKind.CORNICE -> R.drawable.ic_cornice
+    DrawingObjectKind.LIGHT_LINE -> R.drawable.ic_lightline
+    DrawingObjectKind.TRACK -> R.drawable.ic_track
+    DrawingObjectKind.PROFILE -> R.drawable.ic_profile
+    DrawingObjectKind.CONTOUR_LIGHT -> R.drawable.ic_object
+}
+
+private fun formIcon(type: String): Int = when (type) {
+    "Скругление", "Срез", "Выступ", "Вырез" -> R.drawable.ic_arc
+    "Дуга стены" -> R.drawable.ic_arc
+    "Добавить точку", "Удалить угол" -> R.drawable.ic_point_add
+    "Сдвиг стены" -> R.drawable.ic_shape
+    "Вырез прямоугольный", "Вырез круглый", "Вырез эллиптический", "Вырез многоугольный" -> R.drawable.ic_cutout
+    "Отдельный прямоугольник" -> R.drawable.ic_shape
+    "Уровень" -> R.drawable.ic_ruler
+    "Плюс потолок" -> R.drawable.ic_add
+    "ЕвроKraab" -> R.drawable.ic_percent
+    "АнтиЛинза" -> R.drawable.ic_layers
+    else -> R.drawable.ic_shape
+}
+
+/** Сетка выбора вида объекта (spec §6). */
+@Composable
+private fun ObjectTypeSheet(close: () -> Unit, onPick: (DrawingObjectKind) -> Unit) {
+    val groups = listOf(
+        "Свет" to listOf(DrawingObjectKind.SPOTLIGHT, DrawingObjectKind.CHANDELIER, DrawingObjectKind.LIGHT_LINE, DrawingObjectKind.TRACK, DrawingObjectKind.CONTOUR_LIGHT),
+        "Инженерка" to listOf(DrawingObjectKind.VENT, DrawingObjectKind.PIPE, DrawingObjectKind.PROFILE),
+        "Проёмы и карниз" to listOf(DrawingObjectKind.DOOR, DrawingObjectKind.WINDOW, DrawingObjectKind.CORNICE),
+    )
+    AlertDialog(
+        onDismissRequest = close,
+        title = { Text("Добавить на чертёж") },
+        text = {
+            Column(Modifier.verticalScroll(rememberScrollState())) {
+                groups.forEach { (group, kinds) ->
+                    TileGroupLabel(group)
+                    kinds.chunked(4).forEach { row ->
+                        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            row.forEach { kind ->
+                                ToolTile(kind.displayName, objectIcon(kind), onClick = { onPick(kind) }, modifier = Modifier.weight(1f))
+                            }
+                            repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                        }
+                    }
+                }
+            }
+        },
+        confirmButton = { TextButton(close) { Text("Отмена") } },
+    )
+}
+
+@Composable
+private fun CombineCeilingsDialog(drawings: List<DrawingDocument>, cutout: Boolean, close: () -> Unit, combine: (DrawingDocument, Double, Double, Double) -> Unit) {
+    val candidates = drawings.filter { it.base?.closed == true }
+    var chosen by remember { mutableStateOf(candidates.firstOrNull()?.id) }
+    var x by remember { mutableStateOf("0") }
+    var y by remember { mutableStateOf("0") }
+    var angle by remember { mutableStateOf("0") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val source = candidates.firstOrNull { it.id == chosen }
+    AlertDialog(onDismissRequest = close, title = { Text(if (cutout) "Вырез многоугольный" else "Плюс потолок") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            if (candidates.isEmpty()) Text("Нет другого замкнутого контура")
+            else {
+                candidates.forEach { item ->
+                    Row(
+                        Modifier.fillMaxWidth().selectable(selected = item.id == chosen, onClick = { chosen = item.id }, role = Role.RadioButton).padding(vertical = 4.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        RadioButton(item.id == chosen, onClick = null)
+                        Text(item.title, Modifier.padding(start = 8.dp))
+                    }
+                }
+                Text("Укажите положение вершины A выбранного чертежа относительно вершины A текущего потолка.")
+                NumericField(x, { x = it }, "Смещение X, см")
+                NumericField(y, { y = it }, "Смещение Y, см")
+                NumericField(angle, { angle = it }, "Поворот, °")
+            }
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }, dismissButton = { TextButton(close) { Text("Отмена") } }, confirmButton = {
+        Button({
+            val dx = x.number(); val dy = y.number(); val rotation = angle.number()
+            if (source != null && dx != null && dy != null && rotation != null) {
+                try { combine(source, dx, dy, rotation) } catch (e: IllegalArgumentException) { error = e.message ?: "Объединение невозможно" }
+            } else error = "Проверьте положение второго потолка"
+        }, enabled = source != null) { Text(if (cutout) "Создать вырез" else "Объединить") }
+    })
+}
+
+@Composable
+private fun LayerToggle(name: String, checked: Boolean, change: (Boolean) -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(checked, change)
+        Text(name)
+    }
+}
+
+@Composable
+private fun TemplateDialog(close: () -> Unit, create: (String, Double, Double) -> Unit) {
+    val types = listOf("Прямоугольник", "Эллипс", "Круг", "По размеру")
+    var type by remember { mutableStateOf("Прямоугольник") }
+    var first by remember(type) { mutableStateOf(if (type == "По размеру") "4" else "") }
+    var second by remember(type) { mutableStateOf("") }
+    var error by remember { mutableStateOf<String?>(null) }
+    AlertDialog(onDismissRequest = close, title = { Text("Фигура") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            Column {
+                types.chunked(2).forEach { row ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        row.forEach { t ->
+                            ToolTile(t, if (t == "Круг") R.drawable.ic_object else R.drawable.ic_shape, selected = type == t, onClick = { type = t; error = null }, modifier = Modifier.weight(1f))
+                        }
+                        repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                    }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            NumericField(first, { first = it }, when (type) {
+                "По размеру" -> "Число углов"
+                "Круг" -> "Диаметр, см"
+                else -> "Ширина, см"
+            })
+            if (type == "Прямоугольник" || type == "Эллипс") NumericField(second, { second = it }, "Высота, см")
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }, dismissButton = { TextButton(close) { Text("Отмена") } }, confirmButton = {
+        Button({
+            val a = first.number()
+            val b = when (type) {
+                "По размеру" -> 100.0
+                "Круг" -> a
+                else -> second.number()
+            }
+            if (a == null || b == null || a <= 0 || b <= 0 || (type == "По размеру" && (a !in 3.0..36.0 || a != a.toInt().toDouble()))) {
+                error = "Проверьте размеры и число углов"
+            } else try { create(type, a, b) } catch (e: IllegalArgumentException) { error = e.message ?: "Фигура не построена" }
+        }) { Text("Построить") }
+    })
+}
+
+@Composable
+private fun FormDialog(count: Int, vertex: Int?, edge: Int?, vertexNames: Map<Int, String>, curvedEdges: Set<Int>, close: () -> Unit, apply: (String, Int, Double, Double, Int) -> Unit) {
+    val types = listOf("Скругление", "Срез", "Вырез", "Выступ", "Дуга стены", "Добавить точку", "Удалить угол", "Сдвиг стены",
+        "Вырез прямоугольный", "Вырез круглый", "Вырез эллиптический", "Вырез многоугольный", "Отдельный прямоугольник", "Уровень", "Плюс потолок", "ЕвроKraab", "АнтиЛинза")
+    var type by remember { mutableStateOf(types.first()) }
+    val anchoredToWall = type in listOf("Дуга стены", "Добавить точку", "Сдвиг стены", "ЕвроKraab")
+    val anchors = if (anchoredToWall) (0 until count).filterNot { it in curvedEdges } else vertexNames.keys.sorted()
+    var index by remember(type) { mutableIntStateOf((if (anchoredToWall) edge else vertex)?.takeIf { it in anchors } ?: anchors.firstOrNull() ?: -1) }
+    var end by remember(type) { mutableIntStateOf(2.takeIf { it in anchors && it != index } ?: anchors.firstOrNull { it != index } ?: -1) }
+    var first by remember(type) { mutableStateOf(if (type == "АнтиЛинза") "50" else "20") }
+    var second by remember(type) { mutableStateOf(if (type == "АнтиЛинза") "10" else "20") }
+    var error by remember { mutableStateOf<String?>(null) }
+    val standalone = type in listOf("Отдельный прямоугольник", "Плюс потолок") || type.startsWith("Вырез ")
+    val needsDimensions = type !in listOf("Удалить угол", "Плюс потолок", "Вырез многоугольный")
+    val two = needsDimensions && ((standalone && type != "Вырез круглый") || type in listOf("Вырез", "Выступ", "Срез", "АнтиЛинза"))
+    AlertDialog(onDismissRequest = close, title = { Text("Дополнительная форма") }, text = {
+        Column(Modifier.verticalScroll(rememberScrollState())) {
+            types.chunked(2).forEach { row ->
+                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    row.forEach { t ->
+                        ToolTile(t, formIcon(t), selected = type == t, onClick = { type = t; error = null }, modifier = Modifier.weight(1f))
+                    }
+                    repeat(2 - row.size) { Spacer(Modifier.weight(1f)) }
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (!standalone) Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                anchors.forEach { i -> FilterChip(index == i, { index = i }, { Text(if (anchoredToWall) "${vertexNames[i]}–${vertexNames[(i + 1) % count]}" else vertexNames.getValue(i)) }) }
+            }
+            if (type == "Уровень") {
+                Text("Конец линии перепада")
+                Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    anchors.forEach { i -> FilterChip(end == i, { end = i }, { Text(vertexNames.getValue(i)) }, enabled = i != index) }
+                }
+            }
+            if (needsDimensions) NumericField(first, { first = it }, when (type) {
+                "Дуга стены" -> "Стрела дуги со знаком, см"
+                "Скругление" -> "Радиус, см"
+                "Сдвиг стены" -> "Смещение внутрь (+) или наружу (−), см"
+                "Добавить точку" -> "Расстояние от начала стены, см"
+                "Вырез круглый" -> "Диаметр, см"
+                "Уровень" -> "Высота перепада, см"
+                "АнтиЛинза" -> "L1 · захват по сторонам, см"
+                "ЕвроKraab" -> "Поправка к длине стороны, см"
+                else -> "Размер A, см"
+            })
+            if (two) NumericField(second, { second = it }, if (type == "АнтиЛинза") "L2 · глубина от хорды, см" else "Размер B, см")
+            if (type == "АнтиЛинза") Text("Предварительная геометрия. Для раскроя требуется сверка с эталоном.")
+            if (type == "ЕвроKraab") Text(
+                "Поправка войдёт в длину стороны для раскроя, контур помещения не меняется. " +
+                    "Автоматически применяется к сторонам до ${fmt(EURO_KRAAB_MAX_SIDE_CM)} см; величину поправки задаёт цех.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
+        }
+    }, dismissButton = { TextButton(close) { Text("Отмена") } }, confirmButton = {
+        Button({
+            val a = if (needsDimensions) first.number() else 0.0; val b = if (two) second.number() else a
+            if (a == null || b == null) error = "Введите размеры"
+            else try { apply(type, index, a, b, end) } catch (e: IllegalArgumentException) { error = e.message ?: "Фигура не построена" }
+        }, enabled = standalone || index in anchors) { Text("Применить") }
+    })
+}
+
+@Composable
+private fun TextEntryDialog(title: String, label: String, close: () -> Unit, save: (String) -> Unit) {
+    var value by remember { mutableStateOf("") }
+    AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
+        OutlinedTextField(value, { value = it.take(160) }, label = { Text(label) })
+    }, dismissButton = { TextButton(close) { Text("Отмена") } }, confirmButton = {
+        Button({ save(value.trim()) }, enabled = value.isNotBlank()) { Text("Добавить") }
+    })
+}
+
+@Composable
+private fun NumericField(value: String, set: (String) -> Unit, label: String) {
+    OutlinedTextField(value, { set(it.take(12)) }, Modifier.fillMaxWidth(), label = { Text(label) },
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+}
+
+private fun String.number() = trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }

@@ -1,0 +1,326 @@
+package ru.potolki.draw.ui
+
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.*
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.*
+import androidx.compose.runtime.*
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.unit.dp
+import ru.potolki.draw.document.DrawingLevel
+import ru.potolki.draw.document.DrawingObject
+import ru.potolki.draw.document.DrawingObjectKind
+import ru.potolki.draw.geometry.Vec2
+import ru.potolki.draw.geometry.depthCm
+import ru.potolki.draw.geometry.fmt
+import ru.potolki.draw.geometry.isWallOpening
+import ru.potolki.draw.geometry.widthCm
+import ru.potolki.draw.geometry.withDimensions
+import ru.potolki.draw.production.*
+
+private enum class CutSection(val title: String) {
+    Settings("Параметры потолка"), Seams("Направление и швы"),
+}
+
+@Composable
+internal fun CuttingPanel(
+    modifier: Modifier,
+    spec: CutSpec,
+    result: CutResult,
+    surveyReady: Boolean,
+    cutReady: Boolean,
+    issues: List<InstallationIssue>,
+    objects: List<DrawingObject>,
+    levels: List<DrawingLevel>,
+    origin: Vec2?,
+    catalog: MaterialCatalog,
+    onCatalogSave: (MaterialCatalog) -> Boolean,
+    onUpdate: (CutSpec) -> Unit,
+    onObjectUpdate: (DrawingObject) -> Unit,
+    onSurvey: () -> Unit,
+    onRecommend: () -> Boolean,
+    onClose: () -> Unit,
+) {
+    val focus = LocalFocusManager.current
+    var showCatalog by remember { mutableStateOf(false) }
+    var section by remember { mutableStateOf<CutSection?>(null) }
+    var selectedObject by remember { mutableStateOf<String?>(null) }
+    var recommendFailed by remember { mutableStateOf(false) }
+    fun back() {
+        focus.clearFocus()
+        when {
+            showCatalog -> showCatalog = false
+            selectedObject != null -> selectedObject = null
+            section != null -> section = null
+            else -> onClose()
+        }
+    }
+
+    BackHandler(enabled = showCatalog || selectedObject != null || section != null) { back() }
+    Surface(modifier) {
+        Column {
+            val item = objects.firstOrNull { it.id == selectedObject }
+            Row(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                val title = when {
+                    showCatalog -> "Материалы"
+                    item != null -> item.kind.displayName
+                    else -> section?.title ?: "Раскрой"
+                }
+                Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+                TextButton({ back() }) { Text(if (showCatalog || item != null || section != null) "Назад" else "Свернуть") }
+            }
+            if (showCatalog) {
+                MaterialCatalogContent(catalog, onCatalogSave, Modifier.weight(1f, fill = false))
+            } else {
+                val scroll = key(section, item?.id) { rememberScrollState() }
+                Column(
+                    Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scroll).padding(12.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    if (item != null) {
+                        key(item.id) {
+                            InstallationObjectFields(item, origin, catalog.profiles) {
+                                focus.clearFocus()
+                                onObjectUpdate(it)
+                                selectedObject = null
+                            }
+                        }
+                    } else if (section == CutSection.Settings) {
+                        CutSettingsFields(spec, catalog.profiles, onUpdate)
+                    } else if (section == CutSection.Seams) {
+                        result.problem?.let { Text(it.label(), color = MaterialTheme.colorScheme.error) }
+                        result.plan?.let { PlanReadout(it) }
+                        ManualSeamFields(spec, result.plan, onUpdate)
+                    } else {
+                        Text(
+                            when {
+                                cutReady -> "Раскрой рассчитан"
+                                surveyReady -> "Замер готов"
+                                else -> "Завершите замер"
+                            },
+                            style = MaterialTheme.typography.titleSmall,
+                        )
+                        if (!surveyReady) OutlinedButton(onSurvey) { Text("К промерам") }
+                        CataloguePicker(
+                            spec.fabric?.label, "Выбрать полотно", catalog.fabrics.sortedBy { it.label }, { it.label },
+                        ) {
+                            onUpdate(spec.copy(fabric = it))
+                            recommendFailed = false
+                        }
+                        TextButton({ showCatalog = true }) { Text("Справочник материалов") }
+                        if (catalog.fabrics.isNotEmpty() && surveyReady) {
+                            OutlinedButton({ recommendFailed = !onRecommend() }) {
+                                Text(if (spec.fabric == null) "Подобрать рулон" else "Подобрать по фактуре")
+                            }
+                            if (recommendFailed) Text("Для этих параметров рулон не найден", color = MaterialTheme.colorScheme.error)
+                        }
+                        if (surveyReady) {
+                            result.problem?.let {
+                                Text(it.label(), color = MaterialTheme.colorScheme.error)
+                                if (it == CutProblem.SeamZone || it == CutProblem.Offset || it == CutProblem.RollWidth) {
+                                    TextButton({ section = CutSection.Seams }) { Text("К настройкам швов") }
+                                }
+                            }
+                            result.plan?.let { plan -> PlanReadout(plan) }
+                        }
+
+                        val hasObjectIssues = issues.any { it.objectId != null }
+                        if (issues.isNotEmpty() || result.objectId != null) {
+                            Text("Проверки", style = MaterialTheme.typography.titleSmall)
+                            issues.forEach { issue ->
+                                val related = objects.firstOrNull { it.id == issue.objectId }
+                                if (issue.contour) {
+                                    TextButton(onClose) { Text(issue.message) }
+                                } else if (related == null) {
+                                    TextButton({ section = CutSection.Settings }) { Text(issue.message) }
+                                } else {
+                                    val index = objects.indexOf(related) + 1
+                                    TextButton({ selectedObject = related.id }) {
+                                        Text("№$index ${related.kind.displayName} · ${issue.message}")
+                                    }
+                                }
+                            }
+                            result.objectId?.let { id ->
+                                val related = objects.firstOrNull { it.id == id }
+                                if (related != null) {
+                                    TextButton({ selectedObject = id }) { Text("Проверить объект: ${related.kind.displayName}") }
+                                }
+                            }
+                        }
+                        HorizontalDivider()
+                        OutlinedButton({ section = CutSection.Settings }) { Text("Параметры потолка и припуски") }
+                        if (spec.fabric != null && surveyReady) {
+                            OutlinedButton({ section = CutSection.Seams }) { Text("Направление и швы") }
+                        }
+                        if (objects.isNotEmpty() || levels.isNotEmpty()) {
+                            HorizontalDivider()
+                            Text(if (hasObjectIssues) "Узлы и объекты для проверки" else "Узлы и объекты", style = MaterialTheme.typography.titleSmall)
+                            if (origin != null && objects.isNotEmpty()) Text("Координаты от точки A, вид сверху.", style = MaterialTheme.typography.bodySmall)
+                            levels.forEachIndexed { index, level ->
+                                Text("Перепад ${index + 1} · ${fmt(level.heightCm)} см")
+                            }
+                            objects.forEachIndexed { index, node ->
+                                TextButton({ selectedObject = node.id }) {
+                                    Text("№${index + 1} ${node.kind.displayName}" + (origin?.let { " · ${coordinates(node, it)}" } ?: ""))
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlanReadout(plan: CutPlan) {
+    val seams = plan.offsetsCm.size
+    Text("Полотен: ${plan.strips.size} · Швов: $seams")
+    Text("Направление раскатки ${fmt(plan.directionDeg)}° · Ширина контура поперёк ${fmt(plan.acrossSpanCm)} см", style = MaterialTheme.typography.bodySmall)
+    Text("Расход рулона ${fmt(plan.rollLengthCm / 100)} пог. м · ${fmt(plan.rollAreaCm2 / 10_000)} м²", style = MaterialTheme.typography.titleSmall)
+    plan.strips.forEachIndexed { index, strip ->
+        Text("Полотно ${index + 1} · ${fmt(strip.widthCm)} × ${fmt(strip.lengthCm)} см", style = MaterialTheme.typography.bodyMedium)
+    }
+}
+
+@Composable
+private fun <T> CataloguePicker(
+    current: String?, placeholder: String, options: List<T>, label: (T) -> String, onPick: (T?) -> Unit,
+) {
+    var expanded by remember { mutableStateOf(false) }
+    Box {
+        FilledTonalButton({ expanded = true }, enabled = options.isNotEmpty() || current != null) {
+            Text(current ?: placeholder)
+        }
+        DropdownMenu(expanded, { expanded = false }) {
+            options.forEach { option ->
+                DropdownMenuItem({ Text(label(option)) }, {
+                    expanded = false
+                    onPick(option)
+                })
+            }
+            if (current != null) DropdownMenuItem({ Text("Снять выбор") }, {
+                expanded = false
+                onPick(null)
+            })
+        }
+    }
+}
+
+@Composable
+private fun CutSettingsFields(spec: CutSpec, profiles: List<CeilingProfile>, onUpdate: (CutSpec) -> Unit) {
+    var length by remember(spec.alongAllowanceCm) { mutableStateOf(spec.alongAllowanceCm.fieldValue()) }
+    var width by remember(spec.acrossAllowanceCm) { mutableStateOf(spec.acrossAllowanceCm.fieldValue()) }
+    var drop by remember(spec.dropCm) { mutableStateOf(spec.dropCm.fieldValue()) }
+    var gap by remember(spec.gapCm) { mutableStateOf(spec.gapCm.fieldValue()) }
+    val focus = LocalFocusManager.current
+    CataloguePicker(spec.profile?.name, "Выбрать профиль", profiles.sortedBy { it.name }, { it.name }) {
+        onUpdate(spec.copy(profile = it))
+    }
+    spec.profile?.let { profile ->
+        val gapLabel = profile.minimumGapCm?.let { " · Зазор ${fmt(it)}–${fmt(requireNotNull(profile.maximumGapCm))} см" }.orEmpty()
+        Text("Минимальный опуск ${fmt(profile.minimumDropCm)} см$gapLabel", style = MaterialTheme.typography.bodySmall)
+    }
+    ProductionField("Общий опуск от перекрытия, см", drop, { drop = it })
+    ProductionField("Зазор профиля, см", gap, { gap = it })
+    ProductionField("Припуск на каждом торце, см", length, { length = it })
+    ProductionField("Припуск на каждой кромке, см", width, { width = it })
+    val along = length.productionNumber()
+    val across = width.productionNumber()
+    val optionalValid = listOf(drop, gap).all { it.isBlank() || (it.productionNumber()?.let { value -> value >= 0 } == true) }
+    Button({
+        focus.clearFocus()
+        onUpdate(spec.copy(
+            alongAllowanceCm = requireNotNull(along), acrossAllowanceCm = requireNotNull(across),
+            dropCm = drop.productionNumber(), gapCm = gap.productionNumber(),
+        ))
+    }, enabled = along != null && along >= 0 && across != null && across >= 0 && optionalValid) {
+        Text("Применить параметры")
+    }
+}
+
+@Composable
+private fun ManualSeamFields(spec: CutSpec, plan: CutPlan?, onUpdate: (CutSpec) -> Unit) {
+    val saved = spec.manual
+    var angle by remember(saved, plan?.directionDeg) { mutableStateOf((saved?.directionDeg ?: plan?.directionDeg ?: 0.0).fieldValue()) }
+    var offsets by remember(saved, plan?.offsetsCm) {
+        mutableStateOf((saved?.offsetsCm ?: plan?.offsetsCm.orEmpty()).joinToString(" ") { fmt(it) })
+    }
+    val focus = LocalFocusManager.current
+    Text("Угол от оси X. Отступы поперёк рулона от крайней точки контура. Разделяйте отступы пробелами.", style = MaterialTheme.typography.bodySmall)
+    ProductionField("Направление, °", angle, { angle = it })
+    ProductionField("Отступы швов, см", offsets, { offsets = it }, numeric = false)
+    val numbers = if (offsets.isBlank()) emptyList() else offsets.trim().split(Regex("\\s+")).map { it.productionNumber() }
+    val value = angle.productionNumber()
+    Button({
+        focus.clearFocus()
+        onUpdate(spec.copy(manual = ManualSeams(requireNotNull(value), numbers.filterNotNull())))
+    }, enabled = value != null && numbers.all { it != null && it > 0 }) { Text("Применить швы") }
+    if (saved != null) TextButton({
+        focus.clearFocus()
+        onUpdate(spec.copy(manual = null))
+    }) { Text("Автоматический раскрой") }
+}
+
+private fun coordinates(item: DrawingObject, origin: Vec2): String =
+    "X ${fmt(item.position.x - origin.x)} см, Y ${fmt(item.position.y - origin.y)} см"
+
+@Composable
+private fun InstallationObjectFields(item: DrawingObject, origin: Vec2?, profiles: List<CeilingProfile>, onApply: (DrawingObject) -> Unit) {
+    var drop by remember { mutableStateOf(item.installationNumber(MountDrop).fieldValue()) }
+    var clearance by remember { mutableStateOf(item.installationNumber(OpeningClearance).fieldValue()) }
+    var depth by remember { mutableStateOf(item.installationNumber(NicheRequiredDepth).fieldValue()) }
+    var actualDepth by remember { mutableStateOf(item.depthCm.fieldValue()) }
+    var backing by remember { mutableStateOf(item.attributes[BackingConfirmed] == "true") }
+    var profile by remember { mutableStateOf(item.installationProfile()) }
+    var gap by remember { mutableStateOf(item.installationNumber(GapAtNode).fieldValue()) }
+    val opening = item.kind.isWallOpening
+    val cornice = item.kind == DrawingObjectKind.CORNICE
+    origin?.let { Text("От точки A · ${coordinates(item, it)}") }
+    ProductionField("Опуск у объекта, см", drop, { drop = it })
+    if (opening) ProductionField("От перекрытия до верха проёма, см", clearance, { clearance = it })
+    if (cornice) {
+        ProductionField("Глубина ниши на плане, см", actualDepth, { actualDepth = it })
+        ProductionField("Требуемая глубина ниши, см", depth, { depth = it })
+    }
+    if (item.kind.acceptsProfile) {
+        CataloguePicker(profile?.name, "Профиль узла", profiles.sortedBy { it.name }, { it.name }) { profile = it }
+        if (profile != null) ProductionField("Зазор профиля узла, см", gap, { gap = it })
+    }
+    if (item.kind.requiresBacking) Row(verticalAlignment = Alignment.CenterVertically) {
+        Checkbox(backing, { backing = it })
+        Text("Закладная предусмотрена")
+    }
+    val numbers = buildMap {
+        put(MountDrop, drop)
+        if (opening) put(OpeningClearance, clearance)
+        if (cornice) put(NicheRequiredDepth, depth)
+        if (profile != null) put(GapAtNode, gap)
+    }
+    val valid = numbers.values.all { it.isBlank() || (it.productionNumber()?.let { value -> value >= 0 } == true) }
+    Button({
+        val updated = (item.attributes - numbers.keys - ProfileAtNode - GapAtNode).toMutableMap()
+        numbers.forEach { (key, text) -> text.productionNumber()?.let { updated[key] = it.toString() } }
+        if (item.kind.requiresBacking) updated[BackingConfirmed] = backing.toString()
+        profile?.let { updated[ProfileAtNode] = it.toJson().toString() }
+        val node = item.copy(attributes = updated)
+        onApply(if (cornice) node.withDimensions(node.widthCm, requireNotNull(actualDepth.productionNumber())) else node)
+    }, enabled = valid && (!cornice || actualDepth.productionNumber()?.let { it > 0 } == true)) {
+        Text("Применить к объекту")
+    }
+}
+
+private fun CutProblem.label(): String = when (this) {
+    CutProblem.Fabric -> "Выберите полотно из справочника"
+    CutProblem.Geometry -> "Проверьте контур и вырезы"
+    CutProblem.Allowance -> "Проверьте значения припусков"
+    CutProblem.Offset -> "Швы должны иметь разные отступы внутри контура"
+    CutProblem.RollWidth -> "Полотно с припусками не помещается в рулон. Измените рулон, направление или швы."
+    CutProblem.SeamZone -> "Шов проходит через световую линию или трек. Сместите шов либо смените направление."
+}
