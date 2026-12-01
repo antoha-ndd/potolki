@@ -79,11 +79,13 @@ internal class OrderMeasurements(ceilings: List<DrawingDocument>) {
     val areaM2: Double?
         get() = readyAreas.takeIf { it.isNotEmpty() }?.sum()?.div(10_000.0)
 
+    val allReady: Boolean get() = readyAreas.size == byCeiling.size
+
     val areaLabel: String
         get() {
             val area = areaM2 ?: return "Черновик"
             val label = "${fmt(area)} м²"
-            return if (readyAreas.size == byCeiling.size) label else "Готовые · $label"
+            return if (allReady) label else "Готовые · $label"
         }
 }
 

@@ -47,12 +47,6 @@ internal data class MeasureSelection(val mode: MeasureMode, val index: Int = 0, 
         MeasureMode.Diagonal -> "${vertexName(index)}–${vertexName(other)}"
         else -> vertexName(index)
     }
-
-    fun measurePrompt(count: Int): String = when (mode) {
-        MeasureMode.Side -> "Измерить сторону ${targetLabel(count)}"
-        MeasureMode.Diagonal -> "Измерить диагональ ${targetLabel(count)}"
-        else -> "Измерить угол ${targetLabel(count)}"
-    }
 }
 
 internal fun diagonalPairs(count: Int): List<Pair<Int, Int>> = buildList {
@@ -137,7 +131,7 @@ internal fun MeasureSheet(
                 // Показ введённого значения и построенного.
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
                     Row(verticalAlignment = androidx.compose.ui.Alignment.Bottom) {
-                        Text(keypad.text.ifEmpty { "—" }, style = NumericText.display)
+                        Text(keypad.text.ifEmpty { "—" }, style = NumericText.large)
                         Text(if (angular) "°" else " см", style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(bottom = 6.dp))
                     }
                     if (actual != null) {

@@ -36,10 +36,11 @@ internal object Sizes {
     val dataRowHeight = 48.dp
     val tileHeight = 82.dp
     val sheetRadius = 20.dp
-    val thumbnailWidth = 72.dp
-    val thumbnailHeight = 48.dp
+    val thumbnailWidth = 80.dp
+    val thumbnailHeight = 64.dp
     val pillRadius = 12.dp
 }
 
-/** Width at which the order screen switches from tabs to two panels (spec §4.2). */
-internal const val TWO_PANE_MIN_WIDTH_DP = 600
+/** Minimum widths at normal text scale. Larger text keeps the single column longer. */
+internal const val ORDER_TABLE_MIN_WIDTH_DP = 680
+internal const val ORDER_DETAILS_MIN_WIDTH_DP = 700

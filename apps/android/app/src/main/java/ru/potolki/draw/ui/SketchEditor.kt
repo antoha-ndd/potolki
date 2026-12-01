@@ -31,6 +31,8 @@ import ru.potolki.draw.measurement.RangefinderController
 import ru.potolki.draw.production.*
 import ru.potolki.draw.ui.components.*
 import ru.potolki.draw.ui.theme.Sizes
+import ru.potolki.draw.ui.theme.NumericText
+import ru.potolki.draw.ui.theme.PotolkiTheme
 import kotlin.math.abs
 
 private enum class Placement { None, Object, Note, Cutout }
@@ -394,7 +396,9 @@ private fun CeilingSketchEditor(
     }
     val guide = guided
 
-    val landscape = LocalConfiguration.current.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isTablet = configuration.smallestScreenWidthDp >= 600
     val drawerScope = rememberCoroutineScope()
     val activeMeasure = selection?.takeIf { it.index in points.indices }
     val panelOpen = cutOpen || activeMeasure != null
@@ -644,7 +648,7 @@ private fun CeilingSketchEditor(
                             ) {
                                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                                     Column(Modifier.weight(1f)) {
-                                        Text(doc.title, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                        Text(doc.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                         if (dirty || doc.hasDrawingContent) {
                                             Text(
                                                 if (dirty) "Не сохранено" else "Сохранено",
@@ -660,7 +664,10 @@ private fun CeilingSketchEditor(
                                     )
                                 }
                             }
-                            Button({ save() }, enabled = dirty) { Text("Сохранить") }
+                            IconButton({ fit++ }) {
+                                Icon(painterResource(R.drawable.ic_fit), contentDescription = "Вписать чертёж")
+                            }
+                            if (dirty) Button({ save() }) { Text("Сохранить") }
                         }
                         val canSuggest = message == null && place == Placement.None && guide == null && !cutOpen &&
                             activeMeasure == null && suggestion != null
@@ -672,17 +679,33 @@ private fun CeilingSketchEditor(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
-                                val statusText = when {
-                                    canSuggest -> "Стороны ${base?.measuredSides?.size ?: 0} из $count"
-                                    showSummary -> "${measurements.areaLabel} · ${fmt(measurements.perimeterCm / 100)} м · $cornerCount ${pluralForm(cornerCount, "угол", "угла", "углов")}\n" +
-                                        if (cutReady) "Раскрой рассчитан" else "Замер готов"
-                                    else -> status.orEmpty()
+                                Column(Modifier.weight(1f).padding(vertical = 6.dp, horizontal = 4.dp)) {
+                                    when {
+                                        canSuggest && suggestion != null -> {
+                                            Text("Следующий промер", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                                            Text("${suggestion.mode.title} ${suggestion.targetLabel(count)}", style = MaterialTheme.typography.titleMedium)
+                                        }
+                                        showSummary -> {
+                                            Text(measurements.areaLabel.orEmpty(), style = NumericText.large)
+                                            val readyLabel = if (cutReady) "Раскрой рассчитан" else "Замер готов"
+                                            Text(
+                                                "$readyLabel · ${fmt(measurements.perimeterCm / 100)} м · $cornerCount ${pluralForm(cornerCount, "угол", "угла", "углов")}",
+                                                style = MaterialTheme.typography.bodySmall,
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            )
+                                        }
+                                        else -> Text(
+                                            status.orEmpty(),
+                                            style = MaterialTheme.typography.bodyMedium,
+                                            color = when {
+                                                conflict -> MaterialTheme.colorScheme.error
+                                                solved?.problem != null || solved?.selfIntersecting == true ||
+                                                    !measurements.cutoutsValid -> PotolkiTheme.canvas.focus
+                                                else -> MaterialTheme.colorScheme.onSurface
+                                            },
+                                        )
+                                    }
                                 }
-                                Text(
-                                    statusText, Modifier.weight(1f).padding(vertical = 6.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = if (conflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
-                                )
                                 when {
                                     place != Placement.None -> TextButton({
                                         place = Placement.None
@@ -691,10 +714,10 @@ private fun CeilingSketchEditor(
                                         message = null
                                     }) { Text("Отмена") }
                                     !closed && count >= 3 -> TextButton({ closeContour() }) { Text("Замкнуть контур") }
-                                    canSuggest && suggestion != null -> TextButton({
+                                    canSuggest && suggestion != null -> FilledTonalButton({
                                         showInitial = false
                                         selection = suggestion
-                                    }) { Text(suggestion.measurePrompt(count)) }
+                                    }) { Text("Измерить") }
                                     conflict && measurementIssue != null && guide == null && !cutOpen && activeMeasure != measurementIssue.target -> TextButton({
                                         showInitial = false
                                         vertex = null
@@ -715,11 +738,12 @@ private fun CeilingSketchEditor(
                     }
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    if (maxWidth >= 640.dp && panelOpen) {
+                    if (isTablet && maxWidth >= 640.dp && panelOpen) {
+                        val panelWidth = (maxWidth * .36f).coerceIn(300.dp, 380.dp)
                         Row(Modifier.fillMaxSize()) {
                             canvasContent(Modifier.weight(1f).fillMaxHeight())
                             VerticalDivider()
-                            panelContent(Modifier.width(360.dp).fillMaxHeight())
+                            panelContent(Modifier.width(panelWidth).fillMaxHeight())
                         }
                     } else {
                         val maxPanelHeight = maxHeight * 0.60f
@@ -751,7 +775,7 @@ private fun CeilingSketchEditor(
                     }
                     MoreAction("По шагам", canEdit) { onMore("steps") }
                     MoreAction("Слои отображения", true) { onMore("layers") }
-                    MoreAction("Отцентрировать", true) { onMore("fit") }
+                    MoreAction("Вписать чертёж", true) { onMore("fit") }
                     MoreAction("Сохранить PDF", exportReady) { onMore("pdf") }
                     MoreAction("Очистить чертёж", doc.hasDrawingContent) { onMore("clear") }
                 }
