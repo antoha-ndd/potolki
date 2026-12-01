@@ -1473,7 +1473,7 @@ private fun ClientEditorPanel(
         color = MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.medium,
     ) {
-        Column(Modifier.verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (isNew) "Новый клиент" else "Клиент", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 TextButton(onCancel) { Text("Отмена") }
