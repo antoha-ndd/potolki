@@ -22,7 +22,7 @@
 
 **Чем фотографируют и как фиксируют.** Отдельного «стандарта» фотофиксации в отраслевых инструкциях нет: фотоаппарат/телефон упоминается как рабочий инструмент технолога («снимает уровни, фотоаппарат в руках — проект точный») ([msk.potolki-vsem.ru](https://msk.potolki-vsem.ru/blog/obshchaya-informatsiya/natyazhnoy-potolok-v-vannoy-i-na-kukhne-7-nyuansov-chtoby-ne-pozhalet-cherez-god)), а фотографии комнаты и сложных участков входят в чек-лист передачи данных на расчёт ([potolki-spb.ru](https://potolki-spb.ru/articles/shema-komnaty-raschet-natyazhnogo-potolka), [potolki-vsem.ru](https://potolki-vsem.ru/blog/obshchaya-informatsiya/kak-samomu-zamerit-komnatu-pod-natyazhnoy-potolok-5-shagov-bez-oshibok-i-perekosov)). Более того, запрос 2–3 фото в мессенджер **до** выезда используется как фильтр нецелевых заявок ([n3miroff.com](https://n3miroff.com/besplatnyy-vyezd-i-zamer)). Какая именно модель телефона/камеры и разрешение — данных нет.
 
-**Приложение-дальномер.** Приложений, превращающих телефон в дальномер, в найденных источниках нет — мобильный софт в нише решает другую задачу: построение чертежа и сметы. **EasyCeiling** существует в версиях для Windows, Android, iOS, RuStore и AppGallery; мобильная версия «позволяет строить чертежи и отправлять их по электронной почте», а ПК-версия открывает файлы мобильной ([easyceiling.ru](https://easyceiling.ru)). **ApplyCAD** в описании App Store заявляет построение эскиза при ручном снятии размеров и «создание чертежа при помощи сканера ApplyScan для измерения…» ([apps.apple.com](https://apps.apple.com/ru/app/applycad/id1560363798)). **Потолочник Lite** позиционируется как автоматизация «80% рутинных действий замерщиков и монтажников» ([play.google.com](https://play.google.com/store/apps/details?hl=ru&id=io.ceilings)).
+**Приложение-дальномер.** Приложений, превращающих телефон в дальномер, в найденных источниках нет — мобильный софт в нише решает другую задачу: построение чертежа и сметы. **ApplyCAD** в описании App Store заявляет построение эскиза при ручном снятии размеров и «создание чертежа при помощи сканера ApplyScan для измерения…» ([apps.apple.com](https://apps.apple.com/ru/app/applycad/id1560363798)). **Потолочник Lite** позиционируется как автоматизация «80% рутинных действий замерщиков и монтажников» ([play.google.com](https://play.google.com/store/apps/details?hl=ru&id=io.ceilings)).
 
 ---
 
@@ -133,7 +133,7 @@
 **Как переносят в программу.** Два режима:
 
 1. **Через диагонали** — вводятся стороны и диагонали, программа сама восстанавливает углы ([remont.parketspektr.ru](https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok)).
-2. **Через градусы** — «если выбрать задание величин углов, то диагонали можно не вводить, а значит, и не измерять» ([remont.parketspektr.ru](https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok)). EasyCeiling поддерживает построение «через углы в градусах и с пересекающимися диагоналями» ([art-61.ru](https://art-61.ru/izobilnyy/opt/programma-dlya-postroeniya-potolkov)) и умеет открывать загруженный эскиз (BMP/JPEG), обводить контур и пересчитывать все диагонали по одной заданной длине ([easyceiling.ru](https://easyceiling.ru)).
+2. **Через градусы** — «если выбрать задание величин углов, то диагонали можно не вводить, а значит, и не измерять» ([remont.parketspektr.ru](https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok)).
 
 **Историческое ограничение ПО, которое до сих пор влияет на практику:** раньше диагонали не должны были пересекаться — это ограничение диктовалось возможностями софта; современные версии допускают разбиение с пересечением диагоналей ([remont.parketspektr.ru](https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok)). Поэтому в одних инструкциях требование «диагонали не должны пересекаться» ещё живо ([potolki-vsem.ru](https://potolki-vsem.ru/blog/obshchaya-informatsiya/kak-samomu-zamerit-komnatu-pod-natyazhnoy-potolok-5-shagov-bez-oshibok-i-perekosov)), в других — уже нет.
 
@@ -280,9 +280,9 @@
 
 **Конверсия.** Для натяжных потолков замер в договор обычно **40–60%** («решение быстрое, часто на месте»); «обычно из 10 замеров в договор превращаются 3–6» ([n3miroff.com](https://n3miroff.com/otkaz-klienta-posle-zamera)). Экономика выезда: при среднем чеке 60 000 ₽ и валовой марже 30% (18 000 ₽) конверсия 20% даёт 3 600 ₽ ожидаемой маржи против 2 800 ₽ затрат, а 40% — 7 200 ₽ ([n3miroff.com](https://n3miroff.com/besplatnyy-vyezd-i-zamer)).
 
-**Кто считает смету и где.** Смету считает замерщик — прямо на объекте: «калькулятор в планшете или шаблон сметы в таблице, куда замерщик вносит размеры на месте, сокращает путь от замера до цены с нескольких дней до 15–20 минут» ([n3miroff.com](https://n3miroff.com/otkaz-klienta-posle-zamera)). В отраслевом софте это штатная функция: EasyCeiling делает «калькуляцию — автоматически рассчитать стоимость изготовления потолка для дилера и конечную стоимость для клиента с учётом дополнительных работ при монтаже» ([easyceiling.ru](https://easyceiling.ru)).
+**Кто считает смету и где.** Смету считает замерщик — прямо на объекте: «калькулятор в планшете или шаблон сметы в таблице, куда замерщик вносит размеры на месте, сокращает путь от замера до цены с нескольких дней до 15–20 минут» ([n3miroff.com](https://n3miroff.com/otkaz-klienta-posle-zamera)).
 
-**Как передают замер в цех.** Цепочка: эскиз от руки → ввод в программу → чертёж и раскрой. «Построением чертежа и раскроем материала занимается фирма-производитель… для работы достаточно предоставить эскиз, сделанный от руки» ([remont.parketspektr.ru](https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok)). Программная передача: мобильная версия EasyCeiling «позволяет строить чертежи и отправлять их по электронной почте», основная программа открывает файлы мобильной ([easyceiling.ru](https://easyceiling.ru)); есть генерация штрихкодов из номера заказа для учёта в 1С ([easyceiling.ru](https://easyceiling.ru)).
+**Как передают замер в цех.** Цепочка: эскиз от руки → ввод в программу → чертёж и раскрой. «Построением чертежа и раскроем материала занимается фирма-производитель… для работы достаточно предоставить эскиз, сделанный от руки» ([remont.parketspektr.ru](https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok)).
 
 **Скорость работы замерщика (рынок труда, Москва).** Вакансия: «в день от 3 до 6 замеров (территориально в одной зоне)», оплата — процент от заказов 7% и 9%, средний доход от 150 000 ₽, график 5/2 с 9:00 до 21:00 ([hh.ru](https://hh.ru/vacancy/136093497)). Другая вакансия: доход 150 000–400 000 ₽, KPI — «50 замеров/мес + конверсия от 75%» ([hh.ru](https://hh.ru/vacancy/136858646)). Региональный пример нагрузки: «600–700 замеров ежемесячно (около 40–70 выездов на человека)» ([cheboksary.hh.ru](https://cheboksary.hh.ru/vacancy/132470940)). Для монтажников ориентир другой — 2–3 объекта в день, если потолки простые ([dpoprof.ru](https://dpoprof.ru/blog/rabota-montazhnikom-potolkov)).
 
@@ -320,8 +320,7 @@
 20. **Юридический замок бланка:** после подписи клиента блокировать размеры, форму, фактуру/цвет, тип профиля и направление шва, оставив редактируемыми свет и вспомогательные работы ([furmanov.potolok-magazin.ru](https://furmanov.potolok-magazin.ru/news/zamery-prostykh-natyazhnykh-potolkov--instruktsiya)).
 21. **Смета должна закрываться на объекте:** расчёт на месте 15–20 минут, цена фиксируется на 7–14 дней, минимум две-три конфигурации по цене — иначе замер проигрывает конкуренту, который посчитал сразу ([n3miroff.com](https://n3miroff.com/otkaz-klienta-posle-zamera)).
 22. **Стоимость выезда — учётная сущность.** Замерщик должен видеть/система должна считать себестоимость выезда (время полного цикла + плечо + упущенное время), иначе юнит-экономика врёт: 2 800 ₽ против маржи, делённой на конверсию ([n3miroff.com](https://n3miroff.com/besplatnyy-vyezd-i-zamer)).
-23. **Поддержка офлайн-режима и мобильного ввода.** Мобильная версия отраслевого ПО строится и отправляет чертежи по e-mail; заявляется работа без интернета ([easyceiling.ru](https://easyceiling.ru), [apps.apple.com](https://apps.apple.com/ru/app/easy-ceiling/id6465951693)). Замерщик работает в квартире без стабильной сети.
-24. **Импорт «нарисованного от руки»:** загрузка фото/скана эскиза (BMP/JPEG), обводка контура, задание реальной длины максимальной стороны с автопересчётом диагоналей — уже реализовано в отраслевом ПО и снимает половину ручного ввода ([easyceiling.ru](https://easyceiling.ru)).
+23. **Поддержка офлайн-режима и мобильного ввода.** Замерщик работает на объектах без стабильной сети.
 
 ---
 
@@ -340,7 +339,7 @@
 
 1. https://moscowremontnik.ru/blog/vse-o-remonte/kak-sdelat-zamer-natjazhnogo-potolka — эскиз, диагонали, треугольники, сетка, кривые, хорды, 50 м², 7% усадки, Excel-бланки.
 2. https://furmanov.potolok-magazin.ru/news/zamery-prostykh-natyazhnykh-potolkov--instruktsiya — бланк, порядок измерений, 6–10% усадки, штапик 10–15 см, подпись клиента.
-3. https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok — полный инструментарий, правила чертежа, Пифагор, круги/эллипсы, вырезы, развёртка двух уровней, поля бланка, Easy Ceiling.
+3. https://remont.parketspektr.ru/vychislit-krivolineynyy-natyazhnoy-potolok — полный инструментарий, правила чертежа, Пифагор, круги/эллипсы, вырезы, развёртка двух уровней, поля бланка.
 4. https://potolki-spb.ru/articles/kak-sdelat-zamery-dlya-natyazhnogo-potolka — инструменты, принцип треугольников, разметка букв от окна, радиус/эллипс.
 5. https://potolki-spb.ru/articles/shema-komnaty-raschet-natyazhnogo-potolka — таблица обозначений на схеме, шкаф до потолка, фото участков.
 6. https://gvozdem.ru/potolok-natiajnoi-instrukc1.htm — точность 0,5 см, единицы, формула X − 3, дуги 20–40 см.
@@ -355,6 +354,5 @@
 15. https://n3miroff.com/otkaz-klienta-posle-zamera — конверсия 40–60%, 3–6 из 10, 1,5–3 часа, смета на месте.
 16. https://www.forumhouse.ru/threads/176744/page-34 — форум: варианты ниш, 6–7 см второй уровень, площадка под люстру.
 17. https://nicepotolok.ru/pages/blog/articles/natyazhnoy-potolok-v-derevyannom-dome — усадка по типам дома, шаг крепежа, вентиляция, дымоход.
-18. https://easyceiling.ru — функции ПО: углы в градусах, мобильная версия, обводка эскиза, калькуляция.
 19. https://msk.potolki-vsem.ru/blog/obshchaya-informatsiya/natyazhnoy-potolok-v-vannoy-i-na-kukhne-7-nyuansov-chtoby-ne-pozhalet-cherez-god — ванная/кухня, гарнитур 10 см, перепады 5/10 см.
 20. https://hh.ru/vacancy/136093497, https://hh.ru/vacancy/136858646, https://cheboksary.hh.ru/vacancy/132470940 — 3–6 замеров в день, KPI 50/мес, 7–9% от заказов, 600–700 замеров/мес.

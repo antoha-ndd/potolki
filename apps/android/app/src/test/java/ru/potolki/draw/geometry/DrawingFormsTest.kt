@@ -41,7 +41,6 @@ class DrawingFormsTest {
 
     @Test
     fun `anti lens applies to an ordinary rectangle corner and cuts the corner away`() {
-        // EasyCeiling offers the form on every rectangle corner, not only re-entrant ones.
         val before = ContourSolver.polygonArea(rectangle)
         val result = DrawingForms.antiLens(rectangle, 0, 40.0, 10.0)
         val start = Vec2(0.0, 40.0)

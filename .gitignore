@@ -16,4 +16,4 @@ local.properties
 .env.*
 
 /re/
-/docs/easyceiling-mobile-docs.zip
+/docs/*.zip

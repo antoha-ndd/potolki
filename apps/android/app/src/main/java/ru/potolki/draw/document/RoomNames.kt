@@ -1,9 +1,8 @@
 package ru.potolki.draw.document
 
 /**
- * Room names offered by EasyCeiling Mobile 3.4.0 in «Выбрать из заготовок»: a tab of private
- * rooms and a tab of commercial ones. The lists were read from that screen; the app also lets a
- * surveyor add their own preset, so typing a name here stays possible too.
+ * Room name presets are grouped into private and commercial spaces. Surveyors can also enter
+ * a custom name.
  */
 object RoomNames {
     val private: List<String> = listOf(

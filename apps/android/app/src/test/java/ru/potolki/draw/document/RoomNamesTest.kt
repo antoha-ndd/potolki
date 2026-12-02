@@ -5,7 +5,6 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /**
- * Room name presets read from EasyCeiling Mobile 3.4.0 «Выбрать из заготовок».
  * The point of the test is to keep both lists intact and searchable after edits.
  */
 class RoomNamesTest {

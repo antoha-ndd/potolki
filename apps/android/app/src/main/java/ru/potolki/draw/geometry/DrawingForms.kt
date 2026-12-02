@@ -161,8 +161,7 @@ object DrawingForms {
     /**
      * Circular compensation at a corner. The arc replaces the corner between the capture points
      * and bulges toward the vertex, which removes the lens-shaped piece at a convex corner and
-     * adds one at a reflex corner. EasyCeiling offers the same form on ordinary rectangle corners,
-     * so both kinds are accepted; the capture and depth limits below keep the result simple.
+     * adds one at a reflex corner. The capture and depth limits keep the resulting contour simple.
      */
     fun antiLens(points: List<Vec2>, index: Int, captureCm: Double, depthCm: Double): List<Vec2> {
         val winding = validateContour(points)

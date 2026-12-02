@@ -15,13 +15,11 @@ import kotlin.math.atan2
 import kotlin.math.hypot
 
 /**
- * Numbers that were observed on the tablet, either in EasyCeiling Mobile 3.4.0 or in this editor,
- * and confirmed by hand calculation. They are repeated here so a later change cannot silently
+ * Expected measurements confirmed by hand calculation. They are repeated here so a later change cannot silently
  * move a value the shop already relies on.
  */
 class ReferenceScenariosTest {
 
-    /** EasyCeiling and this editor both show 12 m² and 14 m for this room. */
     @Test
     fun `rectangle 400 by 300 with one diagonal`() {
         val contour = DrawingContour(
