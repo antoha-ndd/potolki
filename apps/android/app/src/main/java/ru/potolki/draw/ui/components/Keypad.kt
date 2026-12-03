@@ -19,6 +19,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import ru.potolki.draw.ui.theme.PotolkiTheme
 
 private const val BACKSPACE = "\u232B"
 
@@ -39,19 +40,21 @@ fun Keypad(
             KeypadKey("1") { onPress("1") }
             KeypadKey("2") { onPress("2") }
             KeypadKey("3") { onPress("3") }
-            KeypadKey(BACKSPACE) { onPress(BACKSPACE) }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KeypadKey("4") { onPress("4") }
             KeypadKey("5") { onPress("5") }
             KeypadKey("6") { onPress("6") }
-            KeypadKey(".") { onPress(".") }
         }
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
             KeypadKey("7") { onPress("7") }
             KeypadKey("8") { onPress("8") }
             KeypadKey("9") { onPress("9") }
+        }
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            KeypadKey(".") { onPress(".") }
             KeypadKey("0") { onPress("0") }
+            KeypadKey(BACKSPACE) { onPress(BACKSPACE) }
         }
         Button(
             onClick = onAccept,
@@ -61,8 +64,8 @@ fun Keypad(
             colors = ButtonDefaults.buttonColors(
                 containerColor = MaterialTheme.colorScheme.primary,
                 contentColor = MaterialTheme.colorScheme.onPrimary,
-                disabledContainerColor = MaterialTheme.colorScheme.primary.copy(alpha = 0.38f),
-                disabledContentColor = MaterialTheme.colorScheme.onPrimary,
+                disabledContainerColor = PotolkiTheme.app.disabledContainer,
+                disabledContentColor = PotolkiTheme.app.disabledInk,
             ),
         ) {
             Text(text = acceptLabel, fontSize = 15.sp, fontWeight = FontWeight.SemiBold)
@@ -76,10 +79,10 @@ private fun RowScope.KeypadKey(label: String, onClick: () -> Unit) {
         onClick = onClick,
         modifier = Modifier.weight(1f).height(44.dp),
         shape = RoundedCornerShape(8.dp),
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(1.dp, PotolkiTheme.app.fieldOutline),
         colors = ButtonDefaults.outlinedButtonColors(
             contentColor = MaterialTheme.colorScheme.onSurface,
-            containerColor = MaterialTheme.colorScheme.surface,
+            containerColor = PotolkiTheme.app.form,
         ),
         contentPadding = PaddingValues(0.dp),
     ) {

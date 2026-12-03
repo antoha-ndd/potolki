@@ -12,6 +12,8 @@ enum class ClientKind(val label: String) {
  * Клиент из справочника. Общие поля — телефон и почта; остальные зависят от вида: у физлица
  * это фамилия, имя и отчество, у организации — название, ИНН, КПП, юр. адрес и контактное лицо.
  */
+data class ClientAddress(val label: String, val address: String)
+
 data class Client(
     val id: String = UUID.randomUUID().toString(),
     val kind: ClientKind = ClientKind.Person,
@@ -25,6 +27,7 @@ data class Client(
     val contactPerson: String = "",
     val phone: String = "",
     val email: String = "",
+    val addresses: List<ClientAddress> = emptyList(),
 ) {
     /** Короткая подпись для списков: «Иванов Иван» или название организации. */
     val shortName: String

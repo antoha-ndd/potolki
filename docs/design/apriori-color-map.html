@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="ru" data-theme="light">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Априори · Карта цветов приложения</title>
+<style>
+:root { color-scheme: light; font-family: "Segoe UI", system-ui, sans-serif; }
+:root[data-theme="dark"] { color-scheme: dark; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--background); color: var(--onSurface); font-size: 15px; }
+button, input { font: inherit; }
+button:not(:disabled) { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focusOutline); outline-offset: 3px; }
+main { width: min(1200px, calc(100% - 48px)); margin: 38px auto 64px; }
+h1, h2, h3, p { margin: 0; }
+h1 { font-size: clamp(32px, 5vw, 56px); letter-spacing: -.055em; line-height: 1.03; }
+h2 { font-size: 25px; letter-spacing: -.025em; }
+h3 { font-size: 17px; }
+p { line-height: 1.52; }
+.masthead { display: flex; justify-content: space-between; align-items: flex-start; gap: 20px; }
+.product { display: flex; align-items: center; gap: 9px; color: var(--onSurfaceVariant); font-weight: 650; margin-bottom: 12px; }
+.brand-dot { width: 18px; height: 18px; background: var(--brand); border: 1px solid var(--fieldOutline); border-radius: 5px; }
+.intro { max-width: 720px; margin: 14px 0 24px; color: var(--onSurfaceVariant); }
+.theme-switch { display: flex; gap: 3px; padding: 4px; background: var(--surface); border: 1px solid var(--outline); border-radius: 12px; }
+.theme-switch button { background: transparent; color: var(--onSurfaceVariant); border: 0; border-radius: 8px; padding: 7px 12px; font-size: 13px; font-weight: 650; white-space: nowrap; }
+.theme-switch button[aria-pressed="true"] { color: var(--onPrimaryContainer); background: var(--primaryContainer); }
+.screens { display: grid; grid-template-columns: minmax(0, .8fr) minmax(0, 1.3fr); gap: 18px; align-items: start; }
+.screen, .table-frame, .status-card { border: 1px solid var(--outline); background: var(--surface); border-radius: 16px; overflow: hidden; }
+.appbar { display: flex; justify-content: space-between; align-items: center; padding: 12px 16px; background: var(--brand); color: var(--onBrand); font-weight: 650; min-height: 47px; }
+.appbar .glyph { margin-right: 10px; }
+.bar-meta { font-size: 12px; font-weight: 500; }
+.form-content { padding: 17px 16px 14px; }
+.form-title { display: flex; justify-content: space-between; gap: 10px; align-items: center; margin-bottom: 14px; }
+.stage { display: inline-flex; border-radius: 20px; padding: 4px 9px; font-weight: 650; font-size: 12px; }
+form { display: grid; gap: 10px; }
+.sample-control { display: grid; gap: 4px; color: var(--onSurfaceVariant); font-size: 12px; font-weight: 650; }
+.sample-control input { height: 40px; padding: 0 10px; border: 1px solid var(--fieldOutline); border-radius: 8px; background: var(--form); color: var(--onSurface); min-width: 0; font-size: 14px; font-weight: 500; }
+.sample-control.focused input { box-shadow: inset 0 0 0 1px var(--focusOutline); border-color: var(--focusOutline); }
+.sample-control input::placeholder { color: var(--onSurfaceVariant); opacity: 1; }
+.sample-control.invalid input { border-color: var(--error); }
+.error-text { font-size: 12px; color: var(--error); font-weight: 500; line-height: 1.35; }
+.button-row { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 4px; }
+.action { border-radius: 8px; padding: 9px 13px; border: 1px solid transparent; font-size: 13px; font-weight: 680; }
+.primary { cursor: default; background: var(--primary); color: var(--onPrimary); }
+.primary:active { background: var(--primaryPressed); }
+.secondary { cursor: default; background: var(--surface); color: var(--primary); border-color: var(--fieldOutline); }
+.action:disabled { background: var(--disabledContainer); color: var(--disabledInk); }
+.sample-toast { display: flex; justify-content: space-between; gap: 10px; margin-top: 13px; border-radius: 8px; padding: 9px 10px; background: var(--snackbar); color: var(--onSnackbar); font-size: 12px; }
+.sample-toast b { color: var(--snackbarAction); }
+.navbar { display: flex; flex-wrap: wrap; gap: 5px; padding: 10px 12px; border-top: 1px solid var(--outline); }
+.navbar span, .tool { border-radius: 8px; padding: 6px 9px; font-size: 12px; font-weight: 650; color: var(--onSurfaceVariant); }
+.navbar .selected, .tool.selected { background: var(--primaryContainer); color: var(--onPrimaryContainer); }
+.selected:active { background: var(--containerPressed); }
+.draw-header { display: flex; flex-wrap: wrap; gap: 6px 20px; padding: 9px 13px; background: var(--drawingHeader); font-size: 12px; color: var(--onSurfaceVariant); }
+.draw-header b { color: var(--onSurface); }
+.tools { background: var(--drawingToolbar); display: flex; flex-wrap: wrap; gap: 4px; padding: 5px 9px; }
+.canvas-frame { background: var(--canvasPaper); }
+canvas { display: block; width: 100%; aspect-ratio: 620 / 277; }
+.size-panel { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; padding: 9px 12px; background: var(--drawingPanel); }
+.size-panel > b { margin-right: auto; font-size: 13px; }
+.value { padding: 6px 8px; border: 1px solid var(--focusOutline); background: var(--form); border-radius: 7px; font-size: 13px; }
+.legend { display: flex; flex-wrap: wrap; gap: 8px 18px; padding: 9px 13px; border-top: 1px solid var(--outline); font-size: 11px; color: var(--onSurfaceVariant); }
+.legend span { display: inline-flex; gap: 6px; align-items: center; }
+.legend i { display: inline-block; width: 15px; border-top: 2px solid var(--key); }
+.legend .dashed { border-top-style: dashed; }
+.spec { display: grid; gap: 24px; margin-top: 32px; }
+.spec > div > h2, .spec > section > h3 { margin-bottom: 8px; }
+.spec p { color: var(--onSurfaceVariant); max-width: 800px; }
+.table-frame { overflow-x: auto; }
+table { width: 100%; border-collapse: collapse; text-align: left; min-width: 520px; }
+th, td { padding: 7px 12px; border-bottom: 1px solid var(--outline); vertical-align: middle; }
+thead { background: var(--surfaceVariant); }
+thead th { font-size: 12px; font-weight: 700; }
+tbody th { font-weight: 500; }
+tbody tr:nth-child(even) { background: var(--zebra); }
+tbody tr:last-child > * { border-bottom: 0; }
+.token { display: block; color: var(--onSurfaceVariant); font-family: Consolas, monospace; font-size: 11px; margin-top: 2px; }
+.chip { display: inline-flex; align-items: center; gap: 7px; white-space: nowrap; font-family: Consolas, monospace; font-size: 13px; }
+.chip i { width: 16px; height: 16px; border-radius: 4px; border: 1px solid var(--fieldOutline); }
+.state-list { display: grid; grid-template-columns: repeat(4, minmax(0,1fr)); gap: 7px; margin-bottom: 8px; }
+.status-card { padding: 8px; display: grid; place-items: center; }
+.notes { padding: 0 0 0 18px; margin: 10px 0 0; color: var(--onSurfaceVariant); line-height: 1.55; }
+.notes li + li { margin-top: 4px; }
+summary { cursor: pointer; font-weight: 650; }
+details .table-frame { margin-top: 9px; }
+@media (max-width: 810px) {
+  main { width: calc(100% - 32px); margin-top: 24px; }
+  .screens { grid-template-columns: 1fr; }
+  .screen + .screen { grid-row: 1; }
+  .masthead { flex-wrap: wrap; }
+  .state-list { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media print {
+  main { width: 100%; margin: 0; }
+  .theme-switch { display: none; }
+  .screens, .table-frame { break-inside: avoid; }
+  * { print-color-adjust: exact; }
+}
+</style>
+</head>
+<body>
+<main>
+<header class="masthead">
+  <div><p class="product"><span class="brand-dot" aria-hidden="true"></span>Априори · Замер потолков</p><h1>Карта цветов приложения</h1></div>
+  <div class="theme-switch" role="group" aria-label="Тема предпросмотра">
+    <button type="button" data-set-theme="light" aria-pressed="true">Светлая</button>
+    <button type="button" data-set-theme="dark" aria-pressed="false">Тёмная</button>
+  </div>
+</header>
+<p class="intro">Фирменный <strong>#2C3954</strong> задаёт цвет шапок и основного действия. Экраны и панели построены на серо-синих оттенках той же гаммы. Цветные акценты обозначают выбор, тип линии или состояние заказа.</p>
+
+<div class="screens" aria-label="Примеры применения палитры">
+  <section class="screen" aria-labelledby="sample-order-title">
+    <header class="appbar"><span id="sample-order-title"><span class="glyph" aria-hidden="true">‹</span>Заказ № 042</span><span class="bar-meta">Заказы</span></header>
+    <div class="form-content">
+      <div class="form-title"><h3>Данные заказа</h3><span class="stage" data-stage="Замер">Замер</span></div>
+      <form aria-label="Пример оформления формы">
+        <label class="sample-control">Помещение<input value="Гостиная" readonly></label>
+        <label class="sample-control focused">Адрес<input value="Калининград, ул. Садовая, 12" readonly></label>
+        <label class="sample-control invalid">Телефон<input value="+7 900 123" readonly aria-invalid="true" aria-describedby="phone-error"><span id="phone-error" class="error-text">Укажите полный номер телефона</span></label>
+        <div class="button-row">
+          <button type="button" class="action primary">Сохранить</button>
+          <button type="button" class="action secondary">Отмена</button>
+          <button type="button" class="action" disabled>Экспорт</button>
+        </div>
+      </form>
+      <div class="sample-toast"><span>Эскиз удалён</span><b>Отменить</b></div>
+    </div>
+    <nav class="navbar" aria-label="Пример навигации"><span class="selected">Заказы</span><span>Материалы</span><span>Настройки</span></nav>
+  </section>
+
+  <section class="screen" aria-labelledby="sample-drawing-title">
+    <header class="appbar"><span id="sample-drawing-title"><span class="glyph" aria-hidden="true">‹</span>Гостиная · Эскиз</span><span class="bar-meta">Чертёж</span></header>
+    <div class="draw-header"><span>Площадь <b>11,15 м²</b></span><span>Периметр <b>14,60 м</b></span></div>
+    <div class="tools" aria-label="Пример панели инструментов"><span class="tool selected">Контур</span><span class="tool">Диагональ</span><span class="tool">Объект</span><span class="tool">Шов</span></div>
+    <div class="canvas-frame"><canvas id="drawing" width="1240" height="554" role="img" aria-label="Г-образный контур помещения с размерными стрелками, выбранной стеной, диагональю, швом и светильником"></canvas></div>
+    <div class="size-panel"><b>Стена A–B</b><span class="value">4200 мм</span><button type="button" class="action primary">Применить</button></div>
+    <div class="legend">
+      <span><i style="--key:var(--canvasOutline)"></i>Стена</span>
+      <span><i style="--key:var(--canvasFocus)"></i>Выбор</span>
+      <span><i class="dashed" style="--key:var(--canvasDiagonal)"></i>Диагональ</span>
+      <span><i class="dashed" style="--key:var(--canvasSeam)"></i>Шов</span>
+      <span><i style="--key:var(--canvasObject)"></i>Объект</span>
+    </div>
+  </section>
+</div>
+
+<div class="spec">
+  <div><h2>Палитра по элементам</h2><p>Значения приведены в sRGB. Таблицы содержат HEX для обоих режимов, а переключатель меняет тему примеров.</p></div>
+  <div id="color-groups" style="display:grid;gap:21px"></div>
+  <section>
+    <h3>Статусы заказов</h3>
+    <div id="status-previews" class="state-list"></div>
+    <div id="status-table" class="table-frame"></div>
+  </section>
+  <section>
+    <h3>Как применять цвета</h3>
+    <ul class="notes">
+      <li>Кнопка «Сохранить», активный переключатель и ссылки используют <code>primary</code>. У контура вторичной кнопки и полей свой цвет <code>fieldOutline</code>. Мягкий <code>outline</code> служит для разделителей.</li>
+      <li>Выбранная вкладка, плитка формы или инструмент получают заливку <code>primaryContainer</code>. Выбранная деталь на чертеже выделяется <code>canvasFocus</code> и более толстым штрихом.</li>
+      <li>Навигационные стрелки используют цвет текста своего блока. Размерные стрелки и выноски используют <code>dimensionLine</code>. Для выбранной стрелки применяется <code>canvasFocus</code>, размер по-прежнему подписан <code>canvasInk</code>.</li>
+      <li>Стены рисуются сплошной линией. Диагональ — коротким штрихом, шов — штрихпунктиром, временная направляющая — точками. Объекты различаются собственными пиктограммами.</li>
+      <li>Ошибка или предупреждение показываются текстом и знаком состояния. Название стадии остаётся в плашке заказа.</li>
+    </ul>
+  </section>
+  <details>
+    <summary>Расчёт контраста для текста и линий</summary>
+    <div id="contrast-table" class="table-frame"></div>
+  </details>
+</div>
+</main>
+<script>
+const data = {
+  "groups": [
+    [
+      "Фоны, панели и текст",
+      [
+        [
+          "background",
+          "Фон экрана и списка заказов",
+          "F1F3F7",
+          "181F2B"
+        ],
+        [
+          "surface",
+          "Карточки, открытые панели и меню",
+          "FAFBFD",
+          "212B3A"
+        ],
+        [
+          "form",
+          "Фон полей ввода и числовой клавиатуры",
+          "F4F6FA",
+          "1B2534"
+        ],
+        [
+          "surfaceVariant",
+          "Вложенные блоки, плитки форм и объектов",
+          "E8ECF3",
+          "263244"
+        ],
+        [
+          "zebra",
+          "Чередующаяся строка таблицы",
+          "EDF0F6",
+          "243043"
+        ],
+        [
+          "drawingHeader",
+          "Шапка редактора и строка показателей",
+          "E8ECF3",
+          "263244"
+        ],
+        [
+          "drawingToolbar",
+          "Панель инструментов чертежа",
+          "E2E8F2",
+          "2B384C"
+        ],
+        [
+          "drawingPanel",
+          "Панель ввода размеров и раскроя",
+          "ECF0F6",
+          "253247"
+        ],
+        [
+          "onSurface",
+          "Заголовки, значения полей и основной текст",
+          "243149",
+          "E4EAF4"
+        ],
+        [
+          "onSurfaceVariant",
+          "Подписи, подсказки, единицы и обычные иконки",
+          "56647C",
+          "ADB9CD"
+        ],
+        [
+          "outline",
+          "Разделители, края карточек и строк",
+          "C2CAD7",
+          "48566D"
+        ],
+        [
+          "fieldOutline",
+          "Рамка поля и контур вторичной кнопки",
+          "838FA4",
+          "77869F"
+        ]
+      ]
+    ],
+    [
+      "Кнопки, навигация и состояния",
+      [
+        [
+          "brand",
+          "Фирменная плашка и фон иконки приложения",
+          "2C3954",
+          "2C3954"
+        ],
+        [
+          "onBrand",
+          "Название и иконки на фирменной плашке",
+          "EBF0F8",
+          "EBF0F8"
+        ],
+        [
+          "primary",
+          "Основная кнопка, ссылки, активный переключатель",
+          "2C3954",
+          "A6B8D5"
+        ],
+        [
+          "onPrimary",
+          "Текст и иконка на основной кнопке",
+          "F1F4FA",
+          "202C41"
+        ],
+        [
+          "primaryPressed",
+          "Заливка основной кнопки при нажатии",
+          "223047",
+          "8FA4C7"
+        ],
+        [
+          "primaryContainer",
+          "Выбранный инструмент, вкладка и пункт меню",
+          "DDE5F2",
+          "354664"
+        ],
+        [
+          "containerPressed",
+          "Заливка выбранной плитки при нажатии",
+          "CEDAEC",
+          "405372"
+        ],
+        [
+          "onPrimaryContainer",
+          "Текст и иконка выбранного пункта",
+          "2C3954",
+          "E3EBF8"
+        ],
+        [
+          "focusOutline",
+          "Рамка активного поля и фокус с клавиатуры",
+          "566C8C",
+          "A6B8D5"
+        ],
+        [
+          "disabledContainer",
+          "Заливка недоступной кнопки и поля",
+          "E5E9F0",
+          "2B3547"
+        ],
+        [
+          "disabledInk",
+          "Подпись и иконка недоступного элемента",
+          "788397",
+          "8693AB"
+        ],
+        [
+          "snackbar",
+          "Фон снэкбара и уведомления об отмене",
+          "2C3954",
+          "354664"
+        ],
+        [
+          "onSnackbar",
+          "Текст снэкбара",
+          "EBF0F8",
+          "ECF1F8"
+        ],
+        [
+          "snackbarAction",
+          "Действие «Отменить»",
+          "BFCFE9",
+          "C7D7F1"
+        ]
+      ]
+    ],
+    [
+      "Чертёж, размеры и раскрой",
+      [
+        [
+          "canvasPaper",
+          "Фон рабочего поля",
+          "F8F9FC",
+          "1B2433"
+        ],
+        [
+          "canvasGrid",
+          "Мелкая сетка",
+          "E7EBF2",
+          "232E40"
+        ],
+        [
+          "canvasGridMajor",
+          "Крупная сетка",
+          "D5DDEA",
+          "2E3A50"
+        ],
+        [
+          "areaFill",
+          "Заливка внутри замкнутого контура",
+          "EEF2F8",
+          "243044"
+        ],
+        [
+          "canvasOutline",
+          "Стены, дуги, контуры вырезов и обычные вершины",
+          "2C3954",
+          "A6B8D5"
+        ],
+        [
+          "canvasInk",
+          "Числа размеров, имена вершин и подписи углов",
+          "26334B",
+          "DFE7F5"
+        ],
+        [
+          "dimensionLine",
+          "Размерные стрелки, выноски и отметки угла",
+          "596983",
+          "A8B6CD"
+        ],
+        [
+          "canvasFocus",
+          "Выбранная стена, вершина, стрелка и направление ввода",
+          "8B594D",
+          "D0A091"
+        ],
+        [
+          "focusHalo",
+          "Подложка выбранной вершины · тот же цвет с прозрачностью 18%",
+          "8B594D",
+          "D0A091"
+        ],
+        [
+          "canvasDiagonal",
+          "Диагонали и их подписи",
+          "635873",
+          "B7ACC7"
+        ],
+        [
+          "canvasSeam",
+          "Линия шва, направление полотна и подпись шва",
+          "786444",
+          "C3B18D"
+        ],
+        [
+          "canvasObject",
+          "Люстра, труба, светильник и их подписи",
+          "4E617C",
+          "9DADC4"
+        ],
+        [
+          "canvasGuide",
+          "Временные направляющие и предпросмотр построения",
+          "687A97",
+          "8195B6"
+        ]
+      ]
+    ],
+    [
+      "Обратная связь",
+      [
+        [
+          "error",
+          "Ошибка ввода, удаление и недопустимая геометрия",
+          "8C4550",
+          "DEABB4"
+        ],
+        [
+          "onError",
+          "Текст на залитой кнопке удаления",
+          "FFF2F3",
+          "411F28"
+        ],
+        [
+          "errorContainer",
+          "Подложка сообщения об ошибке",
+          "F2E2E6",
+          "422D3A"
+        ],
+        [
+          "onErrorContainer",
+          "Текст сообщения об ошибке",
+          "733442",
+          "F2CDD5"
+        ],
+        [
+          "warning",
+          "Предупреждение и незаполненный обязательный размер",
+          "705736",
+          "D0B78D"
+        ],
+        [
+          "warningContainer",
+          "Фон предупреждения",
+          "EFE7D9",
+          "403626"
+        ],
+        [
+          "success",
+          "Сохранение, экспорт и успешная проверка",
+          "3B6459",
+          "9FC5B5"
+        ],
+        [
+          "successContainer",
+          "Фон подтверждения",
+          "E0EBE6",
+          "293C39"
+        ],
+        [
+          "info",
+          "Подсказка и информационное уведомление",
+          "435C81",
+          "B3C5E4"
+        ],
+        [
+          "infoContainer",
+          "Фон информационной подсказки",
+          "E0E8F4",
+          "2C3B54"
+        ]
+      ]
+    ]
+  ],
+  "statuses": [
+    [
+      "Новый",
+      "4E5B71",
+      "E6EAF1",
+      "C4CFE1",
+      "2C3647"
+    ],
+    [
+      "Консультация",
+      "4E5B71",
+      "E6EAF1",
+      "C4CFE1",
+      "2C3647"
+    ],
+    [
+      "Замер",
+      "2C3954",
+      "DDE5F2",
+      "DFE8F9",
+      "354664"
+    ],
+    [
+      "Расчёт",
+      "5E4F71",
+      "EAE4F0",
+      "DBCAE8",
+      "3C3248"
+    ],
+    [
+      "Договор",
+      "3F5B6D",
+      "E0E9EE",
+      "C2D7E2",
+      "2D404D"
+    ],
+    [
+      "Монтаж",
+      "705736",
+      "EFE7D9",
+      "E3CCA7",
+      "423725"
+    ],
+    [
+      "Завершён",
+      "3B6459",
+      "E0EBE6",
+      "BFE0D1",
+      "293C39"
+    ],
+    [
+      "Отменён",
+      "733442",
+      "F2E2E6",
+      "F2CDD5",
+      "422D3A"
+    ]
+  ],
+  "checks": [
+    [
+      "Основной текст на карточке",
+      "onSurface",
+      "surface",
+      4.5
+    ],
+    [
+      "Подпись и подсказка в поле",
+      "onSurfaceVariant",
+      "form",
+      4.5
+    ],
+    [
+      "Подпись в панели инструментов",
+      "onSurfaceVariant",
+      "drawingToolbar",
+      4.5
+    ],
+    [
+      "Текст в фирменной шапке",
+      "onBrand",
+      "brand",
+      4.5
+    ],
+    [
+      "Текст основной кнопки",
+      "onPrimary",
+      "primary",
+      4.5
+    ],
+    [
+      "Текст основной кнопки при нажатии",
+      "onPrimary",
+      "primaryPressed",
+      4.5
+    ],
+    [
+      "Текст выбранного элемента",
+      "onPrimaryContainer",
+      "primaryContainer",
+      4.5
+    ],
+    [
+      "Текст выбранного элемента при нажатии",
+      "onPrimaryContainer",
+      "containerPressed",
+      4.5
+    ],
+    [
+      "Граница поля",
+      "fieldOutline",
+      "form",
+      3
+    ],
+    [
+      "Рамка фокуса поля",
+      "focusOutline",
+      "form",
+      3
+    ],
+    [
+      "Разделитель карточки",
+      "outline",
+      "surface",
+      1.4
+    ],
+    [
+      "Текст снэкбара",
+      "onSnackbar",
+      "snackbar",
+      4.5
+    ],
+    [
+      "Действие снэкбара",
+      "snackbarAction",
+      "snackbar",
+      4.5
+    ],
+    [
+      "Сообщение об ошибке",
+      "onErrorContainer",
+      "errorContainer",
+      4.5
+    ],
+    [
+      "Ошибка под полем",
+      "error",
+      "form",
+      4.5
+    ],
+    [
+      "Текст на кнопке удаления",
+      "onError",
+      "error",
+      4.5
+    ],
+    [
+      "Текст предупреждения",
+      "warning",
+      "warningContainer",
+      4.5
+    ],
+    [
+      "Текст подтверждения",
+      "success",
+      "successContainer",
+      4.5
+    ],
+    [
+      "Текст подсказки",
+      "info",
+      "infoContainer",
+      4.5
+    ],
+    [
+      "Подпись размера на рабочем поле",
+      "canvasInk",
+      "canvasPaper",
+      4.5
+    ],
+    [
+      "Подпись размера внутри фигуры",
+      "canvasInk",
+      "areaFill",
+      4.5
+    ],
+    [
+      "Обычная размерная стрелка",
+      "dimensionLine",
+      "areaFill",
+      3
+    ],
+    [
+      "Выбранная стрелка",
+      "canvasFocus",
+      "areaFill",
+      3
+    ],
+    [
+      "Контур фигуры",
+      "canvasOutline",
+      "areaFill",
+      4.5
+    ],
+    [
+      "Подпись диагонали",
+      "canvasDiagonal",
+      "areaFill",
+      4.5
+    ],
+    [
+      "Подпись шва",
+      "canvasSeam",
+      "areaFill",
+      4.5
+    ],
+    [
+      "Подпись объекта",
+      "canvasObject",
+      "areaFill",
+      4.5
+    ],
+    [
+      "Временная направляющая",
+      "canvasGuide",
+      "areaFill",
+      3
+    ]
+  ]
+};
+const {groups, statuses, checks} = data;
+const rows = groups.flatMap(([, tokens]) => tokens);
+const colors = Object.fromEntries(rows.map(([token, , light, dark]) => [token, [light, dark]]));
+const root = document.documentElement;
+const byId = id => document.getElementById(id);
+const chip = hex => '<span class="chip"><i aria-hidden="true" style="background:#'+hex+'"></i>#'+hex+'</span>';
+const table = (heads, content) => '<table><thead><tr>'+heads.map(value=>'<th scope="col">'+value+'</th>').join('')+'</tr></thead><tbody>'+content.map(([name,...other])=>'<tr><th scope="row">'+name+'</th>'+other.map(value=>'<td>'+value+'</td>').join('')+'</tr>').join('')+'</tbody></table>';
+const luminance = hex => [0,2,4].map((offset,index) => {
+  const component = parseInt(hex.slice(offset,offset+2),16) / 255;
+  const linear = component <= 0.04045 ? component / 12.92 : ((component+0.055)/1.055)**2.4;
+  return [0.2126,0.7152,0.0722][index] * linear;
+}).reduce((a,b) => a+b,0);
+const ratio = (a,b) => {
+  const x = luminance(a)+0.05, y = luminance(b)+0.05;
+  return Math.max(x,y)/Math.min(x,y);
+};
+const formatRatio = value => value.toFixed(2).replace('.',',')+':1';
+byId('color-groups').innerHTML = groups.map(([title,tokens]) => '<section><h3 style="margin-bottom:8px">'+title+'</h3><div class="table-frame">'+table(['Элемент','Светлая тема','Тёмная тема'],tokens.map(([id,label,light,dark])=>[label+'<small class="token">'+id+'</small>',chip(light),chip(dark)]))+'</div></section>').join('');
+byId('status-previews').innerHTML = statuses.map(([name])=>'<div class="status-card"><span class="stage" data-stage="'+name+'">'+name+'</span></div>').join('');
+byId('status-table').innerHTML = table(['Статус','Светлая · текст','Светлая · фон','Тёмная · текст','Тёмная · фон'], statuses.map(([name,...values])=>[name,...values.map(chip)]));
+const statusRatios = statuses.map(([name,light,lightBg,dark,darkBg])=>['Статус «'+name+'»',ratio(light,lightBg),ratio(dark,darkBg),4.5]);
+const ratios = checks.map(([role,foreground,background,threshold])=>[role,...[0,1].map(mode=>ratio(colors[foreground][mode],colors[background][mode])),threshold]);
+byId('contrast-table').innerHTML = table(['Пара','Светлая','Тёмная','Цель'], [...ratios,...statusRatios].map(([role,...values])=>[role,...values.map(formatRatio)]));
+
+function drawPlan(p) {
+  const c = byId('drawing').getContext('2d');
+  c.setTransform(2,0,0,2,0,0);
+  c.fillStyle=p.canvasPaper;
+  c.fillRect(0,0,620,277);
+  function polygon(points) {
+    c.beginPath();
+    points.forEach(([x,y],i) => i ? c.lineTo(x,y) : c.moveTo(x,y));
+    c.closePath();
+  }
+  function line(a,b,color,width=1,pattern=[]) {
+    c.strokeStyle=color;
+    c.lineWidth=width;
+    c.setLineDash(pattern);
+    c.beginPath(); c.moveTo(...a); c.lineTo(...b); c.stroke();
+    c.setLineDash([]);
+  }
+  function dot(x,y,r,color) {
+    c.fillStyle=color;
+    c.beginPath(); c.arc(x,y,r,0,Math.PI*2); c.fill();
+  }
+  function label(value,x,y,color=p.canvasInk,align='left',size=13) {
+    c.fillStyle=color; c.font='600 '+size+'px "Segoe UI", sans-serif';
+    c.textAlign=align; c.textBaseline='middle';
+    c.fillText(value,x,y);
+  }
+  function arrow(a,b,color,width=1.5) {
+    line(a,b,color,width);
+    for(const [from,to] of [[a,b],[b,a]]) {
+      const angle=Math.atan2(to[1]-from[1],to[0]-from[0]);
+      for(const wing of [-.47,.47]) {
+        line(to,[to[0]-8*Math.cos(angle+wing),to[1]-8*Math.sin(angle+wing)],color,width);
+      }
+    }
+  }
+  const corners=[[109,62],[491,62],[491,177],[336,177],[336,244],[109,244]];
+  c.fillStyle=p.areaFill;
+  polygon(corners); c.fill();
+  for(let x=14;x<620;x+=18) line([x,0],[x,277],(x-14)%72===0?p.canvasGridMajor:p.canvasGrid,.65);
+  for(let y=10;y<277;y+=18) line([0,y],[620,y],(y-10)%72===0?p.canvasGridMajor:p.canvasGrid,.65);
+  line([114,238],[485,66],p.canvasDiagonal,1.8,[7,5]);
+  line([177,141],[431,141],p.canvasSeam,1.9,[12,4,2,4]);
+  line([491,179],[491,228],p.canvasGuide,1.3,[2,4]);
+  c.strokeStyle=p.canvasOutline; c.lineWidth=2.8;
+  polygon(corners); c.stroke();
+  line(corners[0],corners[1],p.canvasFocus,4);
+  corners.forEach(([x,y],index) => {
+    if(index<2) dot(x,y,11,p.canvasFocus+'2E');
+    dot(x,y,4,index<2?p.canvasFocus:p.canvasOutline);
+  });
+  line([109,20],[109,52],p.canvasFocus,1.2);
+  line([491,20],[491,52],p.canvasFocus,1.2);
+  arrow([112,30],[488,30],p.canvasFocus,1.8);
+  c.fillStyle=p.canvasPaper; c.fillRect(263,19,75,22);
+  label('4200',300,30,p.canvasInk,'center');
+  line([499,62],[536,62],p.dimensionLine,1.1);
+  line([499,177],[536,177],p.dimensionLine,1.1);
+  arrow([523,65],[523,174],p.dimensionLine);
+  label('2000',535,120,p.canvasInk,'left');
+  label('A',94,64); label('B',498,77);
+  c.fillStyle=p.areaFill; c.fillRect(233,163,72,19);
+  label('5220',269,173,p.canvasDiagonal,'center',11);
+  label('Шов',199,130,p.canvasSeam,'left',11);
+  c.strokeStyle=p.canvasObject; c.lineWidth=2;
+  c.beginPath(); c.arc(282,105,9,0,Math.PI*2); c.stroke();
+  dot(282,105,2.4,p.canvasObject);
+  label('Светильник',295,104,p.canvasObject,'left',11);
+}
+function setTheme(theme) {
+  const mode = theme==='dark' ? 1 : 0;
+  root.dataset.theme = theme;
+  const palette = Object.fromEntries(Object.entries(colors).map(([name,value])=>[name,'#'+value[mode]]));
+  Object.entries(palette).forEach(([name,value])=>root.style.setProperty('--'+name,value));
+  document.querySelectorAll('[data-set-theme]').forEach(button=>button.setAttribute('aria-pressed',String(button.dataset.setTheme===theme)));
+  document.querySelectorAll('[data-stage]').forEach(pill=>{
+    const values=statuses.find(([stage])=>stage===pill.dataset.stage);
+    pill.style.color='#'+values[1+2*mode];
+    pill.style.backgroundColor='#'+values[2+2*mode];
+  });
+  drawPlan(palette);
+}
+document.querySelectorAll('[data-set-theme]').forEach(button=>button.addEventListener('click',()=>setTheme(button.dataset.setTheme)));
+setTheme(new URLSearchParams(location.search).get('theme') === 'dark' ? 'dark' : 'light');
+</script>
+</body>
+</html>

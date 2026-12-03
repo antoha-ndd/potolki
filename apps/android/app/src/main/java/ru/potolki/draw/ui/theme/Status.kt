@@ -14,26 +14,26 @@ internal object OrderStatusColors {
 
     /** Text and tint in the light theme, keyed by stage. Empty and unknown stages use «Новый». */
     val light: Map<String, Pair<Long, Long>> = linkedMapOf(
-        "Новый" to (0xFF3F4744 to 0xFFE4E8E5),
-        "Консультация" to (0xFF3F4744 to 0xFFE4E8E5),
-        "Замер" to (0xFF1B4E7A to 0xFFD8E7F5),
-        "Расчёт" to (0xFF4A3573 to 0xFFE6DEF6),
-        "Договор" to (0xFF00565F to 0xFFCFE7E9),
-        "Монтаж" to (0xFF7A3E06 to 0xFFFAE3CB),
-        "Завершён" to (0xFF1E5233 to 0xFFD8EDDD),
-        "Отменён" to (0xFF8A1F1A to 0xFFF7DAD7),
+        "Новый" to (0xFF4E5B71 to 0xFFE6EAF1),
+        "Консультация" to (0xFF4E5B71 to 0xFFE6EAF1),
+        "Замер" to (0xFF2C3954 to 0xFFDDE5F2),
+        "Расчёт" to (0xFF5E4F71 to 0xFFEAE4F0),
+        "Договор" to (0xFF3F5B6D to 0xFFE0E9EE),
+        "Монтаж" to (0xFF705736 to 0xFFEFE7D9),
+        "Завершён" to (0xFF3B6459 to 0xFFE0EBE6),
+        "Отменён" to (0xFF733442 to 0xFFF2E2E6),
     )
 
     /** Text and tint in the dark theme. Tints are containers, so text stays light on dark. */
     val dark: Map<String, Pair<Long, Long>> = linkedMapOf(
-        "Новый" to (0xFFDDE3E0 to 0xFF2C3331),
-        "Консультация" to (0xFFDDE3E0 to 0xFF2C3331),
-        "Замер" to (0xFFCFE1F5 to 0xFF17324B),
-        "Расчёт" to (0xFFE0D8F5 to 0xFF2E2649),
-        "Договор" to (0xFFB8ECEF to 0xFF084850),
-        "Монтаж" to (0xFFF6DCC0 to 0xFF452C10),
-        "Завершён" to (0xFFCFEBD6 to 0xFF123621),
-        "Отменён" to (0xFFF5CFCB to 0xFF4A130F),
+        "Новый" to (0xFFC4CFE1 to 0xFF2C3647),
+        "Консультация" to (0xFFC4CFE1 to 0xFF2C3647),
+        "Замер" to (0xFFDFE8F9 to 0xFF354664),
+        "Расчёт" to (0xFFDBCAE8 to 0xFF3C3248),
+        "Договор" to (0xFFC2D7E2 to 0xFF2D404D),
+        "Монтаж" to (0xFFE3CCA7 to 0xFF423725),
+        "Завершён" to (0xFFBFE0D1 to 0xFF293C39),
+        "Отменён" to (0xFFF2CDD5 to 0xFF422D3A),
     )
 
     /** Text and tint for a stage; an unknown or empty stage falls back to the neutral row. */

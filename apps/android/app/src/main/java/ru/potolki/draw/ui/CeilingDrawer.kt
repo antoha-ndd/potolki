@@ -115,7 +115,7 @@ internal fun CeilingDrawer(
                             "Сохранить правки в потолке «${current.title}» перед переходом?",
                             Modifier.padding(horizontal = 4.dp, vertical = 8.dp),
                         )
-                        Button({ move(destination, current) }, Modifier.fillMaxWidth()) { Text("Сохранить и перейти") }
+                        Button({ move(destination, current) }, Modifier.fillMaxWidth(), colors = aprioriButtonColors()) { Text("Сохранить и перейти") }
                         TextButton({ move(destination, null) }, Modifier.fillMaxWidth()) {
                             Text("Перейти без сохранения")
                         }
@@ -195,7 +195,7 @@ private fun CeilingNameEditor(
             item {
                 OutlinedTextField(
                     name, onNameChange, Modifier.fillMaxWidth(),
-                    label = { Text("Название комнаты") }, placeholder = { Text(placeholder) }, singleLine = true,
+                    label = { Text("Название комнаты") }, placeholder = { Text(placeholder) }, singleLine = true, colors = aprioriTextFieldColors(),
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!commercial, { onCommercialChange(false) }, { Text("Жилое") })
@@ -213,7 +213,7 @@ private fun CeilingNameEditor(
                 }
             }
         }
-        Button(onConfirm, Modifier.fillMaxWidth(), enabled = create || name.isNotBlank()) {
+        Button(onConfirm, Modifier.fillMaxWidth(), enabled = create || name.isNotBlank(), colors = aprioriButtonColors()) {
             Text(if (create) "Добавить и открыть" else "Применить название")
         }
     }

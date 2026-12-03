@@ -20,6 +20,7 @@ import ru.potolki.draw.geometry.isWallOpening
 import ru.potolki.draw.geometry.widthCm
 import ru.potolki.draw.geometry.withDimensions
 import ru.potolki.draw.production.*
+import ru.potolki.draw.ui.theme.PotolkiTheme
 
 private enum class CutSection(val title: String) {
     Settings("Параметры потолка"), Seams("Направление и швы"),
@@ -60,7 +61,7 @@ internal fun CuttingPanel(
     }
 
     BackHandler(enabled = showCatalog || selectedObject != null || section != null) { back() }
-    Surface(modifier) {
+    Surface(modifier, color = PotolkiTheme.drawingPanels.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column {
             val item = objects.firstOrNull { it.id == selectedObject }
             Row(
@@ -240,7 +241,7 @@ private fun CutSettingsFields(spec: CutSpec, profiles: List<CeilingProfile>, onU
             alongAllowanceCm = requireNotNull(along), acrossAllowanceCm = requireNotNull(across),
             dropCm = drop.productionNumber(), gapCm = gap.productionNumber(),
         ))
-    }, enabled = along != null && along >= 0 && across != null && across >= 0 && optionalValid) {
+    }, enabled = along != null && along >= 0 && across != null && across >= 0 && optionalValid, colors = aprioriButtonColors()) {
         Text("Применить параметры")
     }
 }
@@ -261,7 +262,7 @@ private fun ManualSeamFields(spec: CutSpec, plan: CutPlan?, onUpdate: (CutSpec) 
     Button({
         focus.clearFocus()
         onUpdate(spec.copy(manual = ManualSeams(requireNotNull(value), numbers.filterNotNull())))
-    }, enabled = value != null && numbers.all { it != null && it > 0 }) { Text("Применить швы") }
+    }, enabled = value != null && numbers.all { it != null && it > 0 }, colors = aprioriButtonColors()) { Text("Применить швы") }
     if (saved != null) TextButton({
         focus.clearFocus()
         onUpdate(spec.copy(manual = null))
@@ -311,7 +312,7 @@ private fun InstallationObjectFields(item: DrawingObject, origin: Vec2?, profile
         profile?.let { updated[ProfileAtNode] = it.toJson().toString() }
         val node = item.copy(attributes = updated)
         onApply(if (cornice) node.withDimensions(node.widthCm, requireNotNull(actualDepth.productionNumber())) else node)
-    }, enabled = valid && (!cornice || actualDepth.productionNumber()?.let { it > 0 } == true)) {
+    }, enabled = valid && (!cornice || actualDepth.productionNumber()?.let { it > 0 } == true), colors = aprioriButtonColors()) {
         Text("Применить к объекту")
     }
 }

@@ -30,7 +30,7 @@ internal fun ProductionField(label: String, value: String, onChange: (String) ->
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
         singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text),
+        keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text), colors = aprioriTextFieldColors(),
     )
 }
 
@@ -70,7 +70,7 @@ internal fun MaterialCatalogContent(
                 FilterChip(!profiles, { profiles = false }, { Text("Полотна") })
                 FilterChip(profiles, { profiles = true }, { Text("Профили") })
             }
-            Button({ editing = "" }) { Text(if (profiles) "Добавить профиль" else "Добавить полотно") }
+            Button({ editing = "" }, colors = aprioriButtonColors()) { Text(if (profiles) "Добавить профиль" else "Добавить полотно") }
             if (profiles) {
                 if (catalog.profiles.isEmpty()) Text("Профилей пока нет")
                 catalog.profiles.sortedBy { it.name }.forEach { profile ->
@@ -119,7 +119,7 @@ private fun FabricEditor(existing: Fabric?, onCancel: () -> Unit, onSave: (Fabri
     ProductionField("Усадка поперёк рулона (Y), %", across, { across = it })
     if (!fabric.valid) Text("Ширины должны быть больше нуля, а усадка — от 0 до 100 % (без 100 %).", style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ onSave(fabric) }, enabled = fabric.valid) { Text("Сохранить полотно") }
+        Button({ onSave(fabric) }, enabled = fabric.valid, colors = aprioriButtonColors()) { Text("Сохранить полотно") }
         TextButton(onCancel) { Text("Отмена") }
     }
 }
@@ -140,7 +140,7 @@ private fun ProfileEditor(existing: CeilingProfile?, onCancel: () -> Unit, onSav
     ProductionField("Максимальный зазор, см", maxGap, { maxGap = it })
     Text("Укажите обе границы зазора, если у профиля есть допуск.", style = MaterialTheme.typography.bodySmall)
     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        Button({ onSave(profile) }, enabled = valid) { Text("Сохранить профиль") }
+        Button({ onSave(profile) }, enabled = valid, colors = aprioriButtonColors()) { Text("Сохранить профиль") }
         TextButton(onCancel) { Text("Отмена") }
     }
 }

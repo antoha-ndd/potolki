@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
@@ -26,6 +27,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.potolki.draw.ui.theme.Sizes
+import ru.potolki.draw.ui.theme.PotolkiTheme
 
 /** One tool in the rail or the bottom bar. */
 data class ToolItem(
@@ -46,18 +48,23 @@ fun ToolRail(
     onTool: (String) -> Unit,
     modifier: Modifier = Modifier,
     separatorsAfter: Set<Int> = setOf(6, 8),
+    showLabels: Boolean = true,
+    onToggleLabels: () -> Unit = {},
 ) {
     Column(
         modifier = modifier
-            .width(Sizes.railWidth)
+            .width(if (showLabels) 150.dp else Sizes.railWidth)
             .fillMaxHeight()
-            .background(MaterialTheme.colorScheme.surface)
+            .background(PotolkiTheme.drawingPanels.toolbar)
             .verticalScroll(rememberScrollState()),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(8.dp))
+        androidx.compose.material3.TextButton(onClick = onToggleLabels) {
+            Text(if (showLabels) "‹ Скрыть" else "›", maxLines = 1)
+        }
         tools.forEachIndexed { index, tool ->
-            RailButton(tool, onTool)
+            RailButton(tool, onTool, showLabels)
             if (index in separatorsAfter) {
                 Box(
                     Modifier
@@ -73,20 +80,21 @@ fun ToolRail(
 }
 
 @Composable
-private fun RailButton(tool: ToolItem, onTool: (String) -> Unit) {
+private fun RailButton(tool: ToolItem, onTool: (String) -> Unit, showLabels: Boolean) {
     val shape = RoundedCornerShape(10.dp)
     val container = if (tool.selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
     val tint = when {
-        !tool.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+        !tool.enabled -> PotolkiTheme.app.disabledInk
         tool.selected -> MaterialTheme.colorScheme.primary
         else -> MaterialTheme.colorScheme.onSurfaceVariant
     }
-    Box(
+    Row(
         modifier = Modifier
-            .size(Sizes.railButton)
+            .then(if (showLabels) Modifier.fillMaxWidth().height(Sizes.railButton).padding(horizontal = 8.dp) else Modifier.size(Sizes.railButton))
             .then(if (tool.enabled) Modifier.clickable { onTool(tool.key) } else Modifier)
             .background(container, shape),
-        contentAlignment = Alignment.Center,
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = if (showLabels) androidx.compose.foundation.layout.Arrangement.Start else androidx.compose.foundation.layout.Arrangement.Center,
     ) {
         Icon(
             painter = painterResource(tool.icon),
@@ -94,6 +102,10 @@ private fun RailButton(tool: ToolItem, onTool: (String) -> Unit) {
             tint = tint,
             modifier = Modifier.size(Sizes.railIcon),
         )
+        if (showLabels) {
+            Spacer(Modifier.width(10.dp))
+            Text(tool.label, color = tint, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
     }
 }
 
@@ -108,12 +120,12 @@ fun BottomToolBar(
         modifier = modifier
             .fillMaxWidth()
             .height(Sizes.toolBarHeight)
-            .background(MaterialTheme.colorScheme.surface),
+            .background(PotolkiTheme.drawingPanels.toolbar),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tools.forEach { tool ->
             val tint = when {
-                !tool.enabled -> MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.38f)
+                !tool.enabled -> PotolkiTheme.app.disabledInk
                 tool.selected -> MaterialTheme.colorScheme.primary
                 else -> MaterialTheme.colorScheme.onSurfaceVariant
             }

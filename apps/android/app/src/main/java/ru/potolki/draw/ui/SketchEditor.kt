@@ -7,19 +7,31 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.LayoutCoordinates
+import androidx.compose.ui.layout.boundsInRoot
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
@@ -47,8 +59,6 @@ private object ToolKey {
     const val Cut = "cut"
     const val Object = "object"
     const val Note = "note"
-    const val Undo = "undo"
-    const val Redo = "redo"
     const val Pdf = "pdf"
     const val More = "more"
 }
@@ -99,6 +109,17 @@ private fun CeilingSketchEditor(
     val doc = history.document
     val dirty = doc != lastSaved
     var selection by remember { mutableStateOf<MeasureSelection?>(null) }
+    var choosingDiagonal by remember { mutableStateOf(false) }
+    var diagonalStart by remember { mutableStateOf<Int?>(null) }
+    var canvasBounds by remember { mutableStateOf<Rect?>(null) }
+    var historyControlBounds by remember { mutableStateOf<Rect?>(null) }
+    var canvasControlBounds by remember { mutableStateOf<Rect?>(null) }
+    var diagonalButtonBounds by remember { mutableStateOf<Rect?>(null) }
+    var editorCoordinates by remember { mutableStateOf<LayoutCoordinates?>(null) }
+    fun cancelDiagonal() {
+        choosingDiagonal = false
+        diagonalStart = null
+    }
     var showInitial by remember { mutableStateOf(false) }
     var guided by remember { mutableStateOf<GuidedConstruction?>(null) }
     var guidedProblem by remember(guided) { mutableStateOf<String?>(null) }
@@ -117,6 +138,8 @@ private fun CeilingSketchEditor(
     var objectsVisible by remember { mutableStateOf(true) }
     var dimensionsVisible by remember { mutableStateOf(true) }
     var fit by remember { mutableIntStateOf(0) }
+    var showToolLabels by rememberSaveable { mutableStateOf(true) }
+    var zoomRequest by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
     var cutOpen by remember { mutableStateOf(false) }
@@ -340,6 +363,7 @@ private fun CeilingSketchEditor(
 
     BackHandler {
         when {
+            choosingDiagonal -> cancelDiagonal()
             cutOpen -> cutOpen = false
             selection != null -> { selection = null; showInitial = false }
             place != Placement.None -> { place = Placement.None; pendingCopy = null; pendingCutout = null }
@@ -401,6 +425,9 @@ private fun CeilingSketchEditor(
     val isTablet = configuration.smallestScreenWidthDp >= 600
     val drawerScope = rememberCoroutineScope()
     val activeMeasure = selection?.takeIf { it.index in points.indices }
+    val selectedCornerForDiagonal = diagonalCreationStart(
+        activeMeasure, closed, count, curvedEdges.isNotEmpty(), guide != null, place != Placement.None,
+    )
     val panelOpen = cutOpen || activeMeasure != null
 
     fun closeMeasurements() {
@@ -425,8 +452,6 @@ private fun CeilingSketchEditor(
         ToolItem(ToolKey.Cut, "Раскрой", R.drawable.ic_tag, enabled = canEdit, selected = cutOpen),
         ToolItem(ToolKey.Object, "Объекты", R.drawable.ic_object, enabled = canEdit),
         ToolItem(ToolKey.Note, "Подсказка", R.drawable.ic_note, enabled = canEdit),
-        ToolItem(ToolKey.Undo, "Отменить", R.drawable.ic_undo, enabled = history.canUndo),
-        ToolItem(ToolKey.Redo, "Вернуть", R.drawable.ic_redo, enabled = history.canRedo),
         ToolItem(ToolKey.Pdf, "PDF", R.drawable.ic_pdf, enabled = exportReady),
         ToolItem(ToolKey.More, "Ещё", R.drawable.ic_more),
     )
@@ -462,8 +487,6 @@ private fun CeilingSketchEditor(
             }
             ToolKey.Object -> { selection = null; pendingCopy = null; place = Placement.None; dialog = ToolDialog.ObjectType }
             ToolKey.Note -> { selection = null; place = Placement.Note }
-            ToolKey.Undo -> undo()
-            ToolKey.Redo -> undo(true)
             ToolKey.Pdf -> if (exportReady) pdf.launch(DrawingPdfExport.suggestedFilename(doc))
             ToolKey.More -> moreOpen = true
         }
@@ -479,8 +502,6 @@ private fun CeilingSketchEditor(
             "clear" -> dialog = ToolDialog.Clear
             "seam" -> onTool(ToolKey.Seam)
             "note" -> { selection = null; place = Placement.Note }
-            "undo" -> undo()
-            "redo" -> undo(true)
         }
     }
 
@@ -501,11 +522,12 @@ private fun CeilingSketchEditor(
         },
     ) {
         val canvasContent: @Composable (Modifier) -> Unit = { modifier ->
+            Box(modifier.onGloballyPositioned { canvasBounds = it.boundsInRoot() }) {
             SketchCanvas(
                     vertices = guide?.points ?: if (selection != null && showInitial) points else display,
                     curvedEdges = curvedEdges,
                     vertexNames = constructionNames,
-                    closed = closed, modifier = modifier,
+                    closed = closed, modifier = Modifier.fillMaxSize(),
                     emptyHint = null,
                     sides = (0 until count).map { base?.measuredSides?.get(it) },
                     angles = when {
@@ -515,21 +537,24 @@ private fun CeilingSketchEditor(
                     },
                     jointTangents = if (curvedEdges.isEmpty()) emptyMap() else displayContour?.jointTangents.orEmpty(),
                     showAngles = anglesVisible,
+                    measuredAngles = base?.measuredAngles.orEmpty(),
                     diagonals = if (diagonalsVisible) base?.diagonals.orEmpty() else emptyList(),
                     objects = objectGraphics,
                     extraContours = doc.contours.map {
                         SketchCanvasPath(it.vertices, it.closed, if (it.isCutout) SketchCanvasPathStyle.Cutout else SketchCanvasPathStyle.Contour)
                     } + objectPaths + doc.levels.map { SketchCanvasPath(listOf(it.start, it.end)) } +
-                        listOfNotNull(guide?.let { SketchCanvasPath(it.triangle, true, SketchCanvasPathStyle.Seam) }) + outputDocument.seams.map {
+                        listOfNotNull(guide?.let { SketchCanvasPath(it.triangle, true, SketchCanvasPathStyle.Guide) }) + outputDocument.seams.map {
                         SketchCanvasPath(listOf(it.start, it.end), style = SketchCanvasPathStyle.Seam)
                     },
-                    selectedVertex = if (activeMeasure == null) vertex
+                    selectedVertex = if (choosingDiagonal) diagonalStart else if (activeMeasure == null) vertex
                         else activeMeasure.takeIf { it.mode == MeasureMode.Angle || it.mode == MeasureMode.Steps }?.index,
                     selectedSide = if (activeMeasure == null) edge
                         else activeMeasure.takeIf { it.mode == MeasureMode.Side }?.index,
                     selectedDiagonal = selection?.takeIf { it.mode == MeasureMode.Diagonal }?.let { it.index to it.other },
                     fitKey = fit to panelOpen,
+                    zoomRequest = zoomRequest,
                     selectGeometry = place == Placement.None && guide == null, showDimensions = dimensionsVisible,
+                    onNonVertexInteraction = { if (choosingDiagonal) cancelDiagonal() },
                     onBlankTap = { point -> if (guided == null) tapBlank(point) },
                     objectAt = { point, maxDistance ->
                         if (selection != null) null else visibleObjects.minByOrNull { it.hitDistanceCm(point) }
@@ -550,27 +575,124 @@ private fun CeilingSketchEditor(
                         }
                     },
                     onVertexTap = { i ->
-                        if (!closed && i == 0 && count >= 3 && base != null) {
+                        if (choosingDiagonal) {
+                            val first = diagonalStart
+                            val target = first?.let { diagonalSelection(count, it, i) }
+                            cancelDiagonal()
+                            if (target == null) {
+                                message = "Выберите две несоседние вершины"
+                            } else {
+                                selection = target
+                                vertex = null
+                                edge = null
+                                message = null
+                            }
+                        } else if (!closed && i == 0 && count >= 3 && base != null) {
                             closeContour()
                         } else {
                             edge = null
                             vertex = i
-                            if (selection?.mode == MeasureMode.Angle || selection?.mode == MeasureMode.Steps) selection = selection?.copy(index = i)
+                            if (closed && base?.showsAngle(i) == true) {
+                                showInitial = false
+                                selection = MeasureSelection(MeasureMode.Angle, i)
+                                message = null
+                            }
                         }
                     },
                     onSideTap = { i ->
                         edge = i
                         vertex = null
-                        if (closed && curvedEdges.isEmpty()) {
+                        if (closed && i !in curvedEdges) {
                             if (selection == null) showInitial = false
                             selection = MeasureSelection(MeasureMode.Side, i)
                             message = null
+                        }
+                    },
+                    onDiagonalTap = { from, to ->
+                        if (closed) {
+                            choosingDiagonal = false
+                            diagonalStart = null
+                            cutOpen = false
+                            edge = null
+                            vertex = null
+                            show(MeasureMode.Diagonal)
+                            if (curvedEdges.isEmpty() && selection?.mode == MeasureMode.Diagonal) {
+                                selection = MeasureSelection(MeasureMode.Diagonal, minOf(from, to), maxOf(from, to))
+                            }
                         }
                     },
                     onVertexDragEnd = if (base != null && curvedEdges.isEmpty() && place == Placement.None && selection == null) { i, p ->
                         saveContour(base.copy(vertices = display.mapIndexed { j, old -> if (i == j) p else old }, fixedGeometry = false))
                     } else null
             )
+                Column(
+                    modifier = Modifier.align(Alignment.TopEnd).padding(8.dp),
+                    horizontalAlignment = Alignment.End,
+                    verticalArrangement = Arrangement.spacedBy(8.dp),
+                ) {
+                    Surface(
+                        modifier = Modifier.onGloballyPositioned { historyControlBounds = it.boundsInRoot() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        tonalElevation = 2.dp,
+                    ) {
+                        Row {
+                            IconButton(onClick = { cancelDiagonal(); undo() }, enabled = history.canUndo) {
+                                Icon(painterResource(R.drawable.ic_undo), contentDescription = "Отменить")
+                            }
+                            IconButton(onClick = { cancelDiagonal(); undo(true) }, enabled = history.canRedo) {
+                                Icon(painterResource(R.drawable.ic_redo), contentDescription = "Вернуть")
+                            }
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.onGloballyPositioned { canvasControlBounds = it.boundsInRoot() },
+                        shape = RoundedCornerShape(12.dp),
+                        color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                        tonalElevation = 2.dp,
+                    ) {
+                        Column {
+                            IconButton({ cancelDiagonal(); zoomRequest = ((zoomRequest?.first ?: 0) + 1) to 1.25f }) {
+                                Text("+", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "Увеличить масштаб" })
+                            }
+                            IconButton({ cancelDiagonal(); zoomRequest = ((zoomRequest?.first ?: 0) + 1) to (1f / 1.25f) }) {
+                                Text("−", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "Уменьшить масштаб" })
+                            }
+                            IconButton({ cancelDiagonal(); fit++ }) {
+                                Icon(painterResource(R.drawable.ic_fit), contentDescription = "Вписать чертёж")
+                            }
+                            if (selectedCornerForDiagonal != null) {
+                                IconButton(modifier = Modifier.onGloballyPositioned { diagonalButtonBounds = it.boundsInRoot() }, onClick = {
+                                    if (choosingDiagonal) {
+                                        cancelDiagonal()
+                                    } else {
+                                        diagonalStart = selectedCornerForDiagonal
+                                        choosingDiagonal = true
+                                    }
+                                    message = null
+                                }) {
+                                    Icon(
+                                        painterResource(R.drawable.ic_diagonal),
+                                        contentDescription = if (choosingDiagonal) "Отменить создание диагонали" else "Создать диагональ",
+                                        tint = if (choosingDiagonal) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+                Surface(
+                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
+                    tonalElevation = 2.dp,
+                ) {
+                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
+                        Text("Площадь: ${measurements.areaLabel ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                        Text("Периметр: ${measurements.perimeterLabel ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                    }
+                }
+            }
         }
 
         val panelContent: @Composable (Modifier) -> Unit = { modifier ->
@@ -623,73 +745,120 @@ private fun CeilingSketchEditor(
                 val panelScroll = rememberScrollState()
                 key(item.mode, item.index, item.other) {
                     MeasureSheet(
-                        item, count, savedValue(item), actual, { selection = it },
+                        item, count, savedValue(item), actual,
                         { measureCommit(item, it) }, { measureCommit(item, it, advance = false) },
-                        { closeMeasurements() }, showInitial, { showInitial = it }, { savedValue(it) },
-                        onRangefinder = { dialog = ToolDialog.Rangefinder },
+                        { closeMeasurements() }, showInitial, choosingDiagonal, diagonalStart,
                         scrollState = panelScroll,
+                        onBreakSide = if (closed && base != null && item.mode == MeasureMode.Side) {
+                            {
+                                runCatching { openContourAt(doc, base.copy(vertices = display), item.index) }
+                                    .onSuccess { opened ->
+                                        commit(opened)
+                                        selection = null
+                                        showInitial = false
+                                        edge = null
+                                        vertex = null
+                                        message = "Сторона удалена. Добавьте точки и замкните контур."
+                                    }
+                                    .onFailure { message = it.message ?: "Не удалось разорвать контур" }
+                            }
+                        } else null,
                         modifier = modifier,
                     )
                 }
             }
         }
 
-        Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            if (landscape) ToolRail(railTools, { onTool(it) }, separatorsAfter = setOf(6, 8))
+        Row(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()
+            .onGloballyPositioned { editorCoordinates = it }
+            .pointerInput(choosingDiagonal) {
+                awaitEachGesture {
+                    val down = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial)
+                    val touchPosition = editorCoordinates?.takeIf { it.isAttached }?.localToRoot(down.position)
+                    if (choosingDiagonal && touchPosition != null) {
+                        val onCanvas = canvasBounds?.contains(touchPosition) == true
+                        val onOtherControl = historyControlBounds?.contains(touchPosition) == true ||
+                            (canvasControlBounds?.contains(touchPosition) == true && diagonalButtonBounds?.contains(touchPosition) != true)
+                        if (!onCanvas || onOtherControl) cancelDiagonal()
+                    }
+                }
+            }) {
+            if (landscape) ToolRail(railTools, { onTool(it) }, separatorsAfter = setOf(6),
+                showLabels = showToolLabels, onToggleLabels = { showToolLabels = !showToolLabels })
             Column(Modifier.weight(1f).fillMaxHeight()) {
-                Surface {
-                    Column(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
-                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                            TextButton({ goBack() }) { Text("‹ Заказ") }
-                            TextButton(
-                                onClick = { drawerScope.launch { drawerState.open() } },
-                                modifier = Modifier.weight(1f),
-                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
-                            ) {
-                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                                    Column(Modifier.weight(1f)) {
-                                        Text(doc.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                        if (dirty || doc.hasDrawingContent) {
-                                            Text(
-                                                if (dirty) "Не сохранено" else "Сохранено",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
+                Surface(color = PotolkiTheme.drawingPanels.header, contentColor = MaterialTheme.colorScheme.onSurface) {
+                    Column(Modifier.fillMaxWidth()) {
+                        Surface(color = PotolkiTheme.app.brand, contentColor = PotolkiTheme.app.onBrand) {
+                        BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
+                            val titleButton: @Composable (Modifier) -> Unit = { modifier ->
+                                TextButton(
+                                    onClick = { drawerScope.launch { drawerState.open() } },
+                                    modifier = modifier,
+                                    contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
+                                    colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand),
+                                ) {
+                                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.Center) {
+                                        Spacer(Modifier.width(20.dp))
+                                        Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally) {
+                                            Text(doc.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                            measurements.readyLabel?.let { label ->
+                                                Text(label, style = MaterialTheme.typography.bodySmall, color = PotolkiTheme.app.onBrand)
+                                            }
                                         }
+                                        Icon(painterResource(R.drawable.ic_chevron_down), contentDescription = "Потолки заказа", modifier = Modifier.size(20.dp))
                                     }
-                                    Icon(
-                                        painterResource(R.drawable.ic_chevron_down),
-                                        contentDescription = "Потолки заказа",
-                                        modifier = Modifier.size(20.dp),
-                                    )
                                 }
                             }
-                            IconButton({ fit++ }) {
-                                Icon(painterResource(R.drawable.ic_fit), contentDescription = "Вписать чертёж")
+                            val leftControls: @Composable (Modifier) -> Unit = { modifier ->
+                                Row(modifier, verticalAlignment = Alignment.CenterVertically) {
+                                    TextButton({ goBack() }, colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказ") }
+                                    if (dirty || doc.hasDrawingContent) {
+                                        Text(
+                                            if (dirty) "Не сохранено" else "Сохранено",
+                                            style = MaterialTheme.typography.bodySmall,
+                                            color = PotolkiTheme.app.onBrand,
+                                            maxLines = 1,
+                                            overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
+                                }
                             }
-                            if (dirty) Button({ save() }) { Text("Сохранить") }
+                            if (maxWidth >= 560.dp) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    leftControls(Modifier.weight(1f))
+                                    titleButton(Modifier.weight(1f))
+                                    Row(Modifier.weight(1f), horizontalArrangement = Arrangement.End) {
+                                        if (dirty) Button({ save() }, colors = ButtonDefaults.buttonColors(containerColor = PotolkiTheme.app.onBrand, contentColor = PotolkiTheme.app.brand)) { Text("Сохранить") }
+                                    }
+                                }
+                            } else {
+                                Column(Modifier.fillMaxWidth()) {
+                                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                        leftControls(Modifier.weight(1f))
+                                        if (dirty) Button({ save() }, colors = ButtonDefaults.buttonColors(containerColor = PotolkiTheme.app.onBrand, contentColor = PotolkiTheme.app.brand)) { Text("Сохранить") }
+                                    }
+                                    titleButton(Modifier.fillMaxWidth())
+                                }
+                            }
+                        }
                         }
                         val canSuggest = message == null && place == Placement.None && guide == null && !cutOpen &&
                             activeMeasure == null && suggestion != null
                         val showStatus = status != null && !canSuggest &&
                             (activeMeasure == null || conflict || solved?.problem != null || message != null)
                         val showSummary = exportReady && !panelOpen && place == Placement.None && guide == null
-                        if (canSuggest || showStatus || showSummary) {
+                        if (showStatus || showSummary) {
                             Row(
                                 Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp),
                                 verticalAlignment = Alignment.CenterVertically,
                             ) {
                                 Column(Modifier.weight(1f).padding(vertical = 6.dp, horizontal = 4.dp)) {
                                     when {
-                                        canSuggest && suggestion != null -> {
-                                            Text("Следующий промер", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                            Text("${suggestion.mode.title} ${suggestion.targetLabel(count)}", style = MaterialTheme.typography.titleMedium)
-                                        }
                                         showSummary -> {
                                             Text(measurements.areaLabel.orEmpty(), style = NumericText.large)
-                                            val readyLabel = if (cutReady) "Раскрой рассчитан" else "Замер готов"
+                                            val readyLabel = if (cutReady) "Раскрой рассчитан · " else ""
                                             Text(
-                                                "$readyLabel · ${fmt(measurements.perimeterCm / 100)} м · $cornerCount ${pluralForm(cornerCount, "угол", "угла", "углов")}",
+                                                "$readyLabel${fmt(measurements.perimeterCm / 100)} м · $cornerCount ${pluralForm(cornerCount, "угол", "угла", "углов")}",
                                                 style = MaterialTheme.typography.bodySmall,
                                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
@@ -714,10 +883,6 @@ private fun CeilingSketchEditor(
                                         message = null
                                     }) { Text("Отмена") }
                                     !closed && count >= 3 -> TextButton({ closeContour() }) { Text("Замкнуть контур") }
-                                    canSuggest && suggestion != null -> FilledTonalButton({
-                                        showInitial = false
-                                        selection = suggestion
-                                    }) { Text("Измерить") }
                                     conflict && measurementIssue != null && guide == null && !cutOpen && activeMeasure != measurementIssue.target -> TextButton({
                                         showInitial = false
                                         vertex = null
@@ -739,11 +904,16 @@ private fun CeilingSketchEditor(
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     if (isTablet && maxWidth >= 640.dp && panelOpen) {
-                        val panelWidth = (maxWidth * .36f).coerceIn(300.dp, 380.dp)
+                        val availablePanelHeight = maxHeight
+                        val panelWidth = if (cutOpen) (maxWidth * .36f).coerceIn(300.dp, 380.dp)
+                            else (maxWidth * .28f).coerceIn(260.dp, 300.dp)
                         Row(Modifier.fillMaxSize()) {
                             canvasContent(Modifier.weight(1f).fillMaxHeight())
                             VerticalDivider()
-                            panelContent(Modifier.width(panelWidth).fillMaxHeight())
+                            Box(Modifier.width(panelWidth).fillMaxHeight().background(PotolkiTheme.drawingPanels.panel)) {
+                                panelContent(if (cutOpen) Modifier.fillMaxSize()
+                                    else Modifier.fillMaxWidth().heightIn(max = availablePanelHeight))
+                            }
                         }
                     } else {
                         val maxPanelHeight = maxHeight * 0.60f
@@ -770,8 +940,6 @@ private fun CeilingSketchEditor(
                     if (!landscape) {
                         MoreAction("Шов", closed && canEdit) { onMore("seam") }
                         MoreAction("Подсказка", canEdit) { onMore("note") }
-                        MoreAction("Отменить", history.canUndo) { onMore("undo") }
-                        MoreAction("Вернуть", history.canRedo) { onMore("redo") }
                     }
                     MoreAction("По шагам", canEdit) { onMore("steps") }
                     MoreAction("Слои отображения", true) { onMore("layers") }
@@ -1074,16 +1242,23 @@ private fun objectIcon(kind: DrawingObjectKind): Int = when (kind) {
 }
 
 private fun formIcon(type: String): Int = when (type) {
-    "Скругление", "Срез", "Выступ", "Вырез" -> R.drawable.ic_arc
-    "Дуга стены" -> R.drawable.ic_arc
-    "Добавить точку", "Удалить угол" -> R.drawable.ic_point_add
-    "Сдвиг стены" -> R.drawable.ic_shape
-    "Вырез прямоугольный", "Вырез круглый", "Вырез эллиптический", "Вырез многоугольный" -> R.drawable.ic_cutout
-    "Отдельный прямоугольник" -> R.drawable.ic_shape
-    "Уровень" -> R.drawable.ic_ruler
-    "Плюс потолок" -> R.drawable.ic_add
-    "ЕвроKraab" -> R.drawable.ic_percent
-    "АнтиЛинза" -> R.drawable.ic_layers
+    "Скругление" -> R.drawable.ic_form_round
+    "Срез" -> R.drawable.ic_form_chamfer
+    "Вырез" -> R.drawable.ic_form_notch
+    "Выступ" -> R.drawable.ic_form_protrusion
+    "Дуга стены" -> R.drawable.ic_form_wall_arc
+    "Добавить точку" -> R.drawable.ic_form_point_add
+    "Удалить угол" -> R.drawable.ic_form_corner_remove
+    "Сдвиг стены" -> R.drawable.ic_form_wall_move
+    "Вырез прямоугольный" -> R.drawable.ic_form_cut_rect
+    "Вырез круглый" -> R.drawable.ic_form_cut_circle
+    "Вырез эллиптический" -> R.drawable.ic_form_cut_ellipse
+    "Вырез многоугольный" -> R.drawable.ic_form_cut_polygon
+    "Отдельный прямоугольник" -> R.drawable.ic_form_rectangle
+    "Уровень" -> R.drawable.ic_form_level
+    "Плюс потолок" -> R.drawable.ic_form_plus_ceiling
+    "ЕвроKraab" -> R.drawable.ic_form_kraab
+    "АнтиЛинза" -> R.drawable.ic_form_antilens
     else -> R.drawable.ic_shape
 }
 
@@ -1152,7 +1327,7 @@ private fun CombineCeilingsDialog(drawings: List<DrawingDocument>, cutout: Boole
             if (source != null && dx != null && dy != null && rotation != null) {
                 try { combine(source, dx, dy, rotation) } catch (e: IllegalArgumentException) { error = e.message ?: "Объединение невозможно" }
             } else error = "Проверьте положение второго потолка"
-        }, enabled = source != null) { Text(if (cutout) "Создать вырез" else "Объединить") }
+        }, enabled = source != null, colors = aprioriButtonColors()) { Text(if (cutout) "Создать вырез" else "Объединить") }
     })
 }
 
@@ -1203,7 +1378,7 @@ private fun TemplateDialog(close: () -> Unit, create: (String, Double, Double) -
             if (a == null || b == null || a <= 0 || b <= 0 || (type == "По размеру" && (a !in 3.0..36.0 || a != a.toInt().toDouble()))) {
                 error = "Проверьте размеры и число углов"
             } else try { create(type, a, b) } catch (e: IllegalArgumentException) { error = e.message ?: "Фигура не построена" }
-        }) { Text("Построить") }
+        }, colors = aprioriButtonColors()) { Text("Построить") }
     })
 }
 
@@ -1267,7 +1442,7 @@ private fun FormDialog(count: Int, vertex: Int?, edge: Int?, vertexNames: Map<In
             val a = if (needsDimensions) first.number() else 0.0; val b = if (two) second.number() else a
             if (a == null || b == null) error = "Введите размеры"
             else try { apply(type, index, a, b, end) } catch (e: IllegalArgumentException) { error = e.message ?: "Фигура не построена" }
-        }, enabled = standalone || index in anchors) { Text("Применить") }
+        }, enabled = standalone || index in anchors, colors = aprioriButtonColors()) { Text("Применить") }
     })
 }
 
@@ -1275,16 +1450,16 @@ private fun FormDialog(count: Int, vertex: Int?, edge: Int?, vertexNames: Map<In
 private fun TextEntryDialog(title: String, label: String, close: () -> Unit, save: (String) -> Unit) {
     var value by remember { mutableStateOf("") }
     AlertDialog(onDismissRequest = close, title = { Text(title) }, text = {
-        OutlinedTextField(value, { value = it.take(160) }, label = { Text(label) })
+        OutlinedTextField(value, { value = it.take(160) }, label = { Text(label) }, colors = aprioriTextFieldColors())
     }, dismissButton = { TextButton(close) { Text("Отмена") } }, confirmButton = {
-        Button({ save(value.trim()) }, enabled = value.isNotBlank()) { Text("Добавить") }
+        Button({ save(value.trim()) }, enabled = value.isNotBlank(), colors = aprioriButtonColors()) { Text("Добавить") }
     })
 }
 
 @Composable
 private fun NumericField(value: String, set: (String) -> Unit, label: String) {
     OutlinedTextField(value, { set(it.take(12)) }, Modifier.fillMaxWidth(), label = { Text(label) },
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true)
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), singleLine = true, colors = aprioriTextFieldColors())
 }
 
 private fun String.number() = trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }

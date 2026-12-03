@@ -23,6 +23,8 @@ internal data class DrawingMeasurements(
             (contour?.fixedGeometry == true || solved.remainingDegreesOfFreedom == 0) &&
             !conflict && cutoutsValid
 
+    val readyLabel: String? get() = if (ready) "Чертёж готов" else null
+
     val suggestion: MeasureSelection?
         get() {
             val base = contour ?: return null
@@ -36,6 +38,9 @@ internal data class DrawingMeasurements(
 
     val areaLabel: String?
         get() = if (ready) areaCm2?.let { "${fmt(it / 10_000.0)} м²" } else null
+
+    val perimeterLabel: String?
+        get() = if (ready) "${fmt(perimeterCm / 100.0)} м" else null
 
     val statusLabel: String
         get() = when {

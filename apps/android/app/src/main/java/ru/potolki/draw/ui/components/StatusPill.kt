@@ -1,7 +1,6 @@
 package ru.potolki.draw.ui.components
 
 import androidx.compose.foundation.background
-import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Text
@@ -12,6 +11,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import ru.potolki.draw.ui.theme.OrderStatusColors
+import ru.potolki.draw.ui.theme.PotolkiTheme
 import ru.potolki.draw.ui.theme.Sizes
 
 /**
@@ -22,7 +22,7 @@ import ru.potolki.draw.ui.theme.Sizes
 fun StatusPill(
     status: String,
     modifier: Modifier = Modifier,
-    darkTheme: Boolean = isSystemInDarkTheme(),
+    darkTheme: Boolean = PotolkiTheme.isDark,
 ) {
     val text = OrderStatusColors.textColor(status, darkTheme)
     val tint = OrderStatusColors.tintColor(status, darkTheme)

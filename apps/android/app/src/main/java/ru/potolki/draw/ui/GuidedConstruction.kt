@@ -76,7 +76,7 @@ internal fun GuidedConstructionPanel(guide: GuidedConstruction, problem: String?
             Text("Треугольник ${guide.indices.joinToString("") { vertexName(it) }}. Построено верно?")
             if (problem != null) Text(problem, color = MaterialTheme.colorScheme.error)
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                Button({ onAnswer(true) }, Modifier.weight(1f)) { Text("Да") }
+                Button({ onAnswer(true) }, Modifier.weight(1f), colors = aprioriButtonColors()) { Text("Да") }
                 OutlinedButton({ onAnswer(false) }, Modifier.weight(1f)) { Text("Нет") }
                 if (guide.canGoBack) TextButton(onBack) { Text("Назад") }
                 TextButton(onCancel) { Text("Отмена") }

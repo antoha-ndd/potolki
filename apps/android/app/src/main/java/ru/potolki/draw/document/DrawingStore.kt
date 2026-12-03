@@ -164,6 +164,16 @@ class DrawingStore(context: Context) {
         snapshot = project
     }
 
+    internal fun orderNumberFormat(): OrderNumberFormat = room.orderNumberFormat()
+
+    internal fun configureOrderNumberFormat(format: OrderNumberFormat): Boolean =
+        room.configureOrderNumberFormat(format)
+
+    internal fun createOrder(project: Project): Project? {
+        val order = room.createOrder() ?: return null
+        return project.save(order).also { snapshot = it }
+    }
+
     /** SQLite keeps data transactionally, so the old whole-project backup snapshot is gone. */
     fun restoreProjectBackup(): Project? = null
 
@@ -402,7 +412,8 @@ internal object ProjectJson {
                 .put("legalAddress", client.legalAddress)
                 .put("contactPerson", client.contactPerson)
                 .put("phone", client.phone)
-                .put("email", client.email))
+                .put("email", client.email)
+                .put("addresses", JSONArray().also { a -> client.addresses.forEach { a.put(JSONObject().put("label", it.label).put("address", it.address)) } }))
             }
         })
         .put("orders", JSONArray().also { array ->
@@ -410,6 +421,9 @@ internal object ProjectJson {
                 array.put(JSONObject()
                     .put("id", order.id)
                     .put("number", order.number)
+                    .put("numberDeviceCode", order.numberDeviceCode)
+                    .put("numberPrefix", order.numberPrefix)
+                    .put("numberDisplay", order.numberDisplay)
                     .put("clientId", order.clientId)
                     .put("address", order.address)
                     .put("comment", order.comment)
@@ -445,6 +459,9 @@ internal object ProjectJson {
                 Order(
                     id = entry.getString("id"),
                     number = entry.optInt("number", 0),
+                    numberDeviceCode = entry.optString("numberDeviceCode"),
+                    numberPrefix = entry.optString("numberPrefix"),
+                    numberDisplay = entry.optString("numberDisplay"),
                     clientId = entry.optString("clientId").takeIf { it.isNotBlank() },
                     address = entry.optString("address"),
                     comment = entry.optString("comment"),
@@ -479,18 +496,16 @@ internal object ProjectJson {
                         contactPerson = entry.optString("contactPerson"),
                         phone = entry.optString("phone"),
                         email = entry.optString("email"),
+                        addresses = entry.optJSONArray("addresses")?.let { a -> (0 until a.length()).mapNotNull { i -> a.optJSONObject(i)?.let { ClientAddress(it.optString("label"), it.optString("address")) } } }.orEmpty(),
                     )
                 }.onSuccess { clients += it }
             }
         }
         val active = root.optString("activeOrderId")
-        val distinctNumbers = orders.map { it.number }.filter { it > 0 }.distinct()
-        val project = Project(
-            orders = orders,
+        return Project(
+            orders = orders.withMissingOrderNumbers(),
             activeOrderId = orders.firstOrNull { it.id == active }?.id ?: orders.first().id,
             clients = ClientDirectory(clients),
         )
-        // Данные прошлых версий не содержали номера, а повтор номера сбивает поиск и печать.
-        return if (distinctNumbers.size == orders.size) project else project.renumbered()
     }
 }

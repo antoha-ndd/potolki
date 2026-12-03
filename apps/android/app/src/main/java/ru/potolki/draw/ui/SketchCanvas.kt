@@ -8,7 +8,9 @@ import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.calculateCentroid
 import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -25,6 +27,7 @@ import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.nativeCanvas
@@ -64,7 +67,7 @@ data class SketchCanvasObject(
     val rotationDeg: Double = 0.0
 )
 
-enum class SketchCanvasPathStyle { Contour, Cutout, Seam, Object }
+enum class SketchCanvasPathStyle { Contour, Cutout, Seam, Object, Guide }
 
 data class SketchCanvasPath(
     val vertices: List<Vec2>,
@@ -87,9 +90,12 @@ fun SketchCanvas(
     selectedSide: Int? = null,
     selectedDiagonal: Pair<Int, Int>? = null,
     fitKey: Any? = Unit,
+    zoomRequest: Pair<Int, Float>? = null,
     onBlankTap: (Vec2) -> Unit = {},
     onVertexTap: (Int) -> Unit = {},
     onSideTap: (Int) -> Unit = {},
+    onDiagonalTap: (Int, Int) -> Unit = { _, _ -> },
+    onNonVertexInteraction: () -> Unit = {},
     onVertexDragEnd: ((Int, Vec2) -> Unit)? = null,
     extraContours: List<SketchCanvasPath> = emptyList(),
     selectGeometry: Boolean = true,
@@ -102,8 +108,10 @@ fun SketchCanvas(
     vertexNames: Map<Int, String> = vertices.indices.associateWith(::vertexName),
     /** Straight-to-arc joints as travel directions in drawing coordinates. */
     jointTangents: Map<Int, Pair<Vec2, Vec2>> = emptyMap(),
+    measuredAngles: Map<Int, Double> = emptyMap(),
 ) {
     val colors = PotolkiTheme.canvas
+    val missingMeasurementColor = MaterialTheme.colorScheme.error
     val context = LocalContext.current
     val regular = remember(context) { ResourcesCompat.getFont(context, R.font.inter_regular) ?: Typeface.DEFAULT }
     val semibold = remember(context) { ResourcesCompat.getFont(context, R.font.inter_semibold) ?: Typeface.DEFAULT_BOLD }
@@ -112,6 +120,9 @@ fun SketchCanvas(
         SketchFrame.from(vertices + extraContours.flatMap { it.vertices } + objects.map { it.position })
     }
     var camera by remember(fitKey) { mutableStateOf(SketchCamera()) }
+    LaunchedEffect(zoomRequest) {
+        zoomRequest?.let { camera = camera.transform(Offset.Zero, Offset.Zero, it.second, Size.Zero) }
+    }
     var preview by remember(fitKey) { mutableStateOf<VertexPreview?>(null) }
     val gestureGeometry by rememberUpdatedState(GestureGeometry(vertices, closed, selectGeometry))
     val selectableVertices by rememberUpdatedState(vertexNames.keys)
@@ -119,15 +130,22 @@ fun SketchCanvas(
     val blankTap by rememberUpdatedState(onBlankTap)
     val vertexTap by rememberUpdatedState(onVertexTap)
     val sideTap by rememberUpdatedState(onSideTap)
+    val diagonalTap by rememberUpdatedState(onDiagonalTap)
+    val nonVertexInteraction by rememberUpdatedState(onNonVertexInteraction)
+    val visibleDiagonals by rememberUpdatedState(diagonals.map { it.from to it.to } + listOfNotNull(selectedDiagonal))
     val dragEnd by rememberUpdatedState(onVertexDragEnd)
     val hitObject by rememberUpdatedState(objectAt)
     val tapObject by rememberUpdatedState(onObjectTap)
     val moveObject by rememberUpdatedState(onObjectDragEnd)
+    val labelHits = remember { mutableListOf<LabelHit>() }
     val labelPaint = remember {
         Paint(Paint.ANTI_ALIAS_FLAG).apply {
             textAlign = Paint.Align.CENTER
             fontFeatureSettings = "tnum"
         }
+    }
+    val vertexPaint = remember {
+        Paint(Paint.ANTI_ALIAS_FLAG).apply { textAlign = Paint.Align.CENTER }
     }
 
     Canvas(
@@ -140,13 +158,16 @@ fun SketchCanvas(
                     val initialProjection = frame.project(gestureSize, density, camera)
                     val geometry = gestureGeometry
                     val downInWorld = initialProjection.toWorld(down.position)
-                    val objectId = if (geometry.selectable) hitObject(downInWorld, 15.0 * density / initialProjection.pxPerCm) else null
+                    val labelHit = if (geometry.selectable) labelHits.asReversed().firstOrNull { it.bounds.contains(down.position) } else null
+                    val objectId = if (geometry.selectable && labelHit == null) hitObject(downInWorld, 15.0 * density / initialProjection.pxPerCm) else null
                     val hit = if (geometry.selectable) {
-                        findHit(geometry.vertices, geometry.closed, initialProjection, down.position, density, selectableVertices, sampledEdges)
+                        labelHit?.hit ?: drawingGeometryHit(geometry.vertices.map(initialProjection::toScreen), geometry.closed,
+                            down.position, density, selectableVertices, sampledEdges, visibleDiagonals)
                     } else {
                         SketchHit.Blank
                     }
-                    val draggedIndex = (hit as? SketchHit.Vertex)?.index?.takeIf { dragEnd != null && objectId == null }
+                    if (labelHit != null || objectId != null || hit !is SketchHit.Vertex) nonVertexInteraction()
+                    val draggedIndex = (hit as? SketchHit.Vertex)?.index?.takeIf { dragEnd != null && objectId == null && labelHit == null }
                     val originalPoint = draggedIndex?.let { geometry.vertices[it] }
                     var moved = false
                     var multitouch = false
@@ -159,6 +180,7 @@ fun SketchCanvas(
                             val pointer = event.changes.firstOrNull { it.id == down.id }
                             val activeCount = event.changes.count { it.pressed }
                             if (activeCount > 1) {
+                                if (!multitouch) nonVertexInteraction()
                                 multitouch = true
                                 preview = null
                             }
@@ -175,6 +197,7 @@ fun SketchCanvas(
                                         when (hit) {
                                             is SketchHit.Vertex -> vertexTap(hit.index)
                                             is SketchHit.Side -> sideTap(hit.index)
+                                            is SketchHit.Diagonal -> diagonalTap(hit.from, hit.to)
                                             SketchHit.Blank -> blankTap(initialProjection.toWorld(pointer.position))
                                         }
                                     }
@@ -192,6 +215,7 @@ fun SketchCanvas(
                                 val displacement = pointer.position - down.position
                                 val wasMoved = moved
                                 moved = moved || displacement.getDistance() > viewConfiguration.touchSlop
+                                if (moved && !wasMoved) nonVertexInteraction()
                                 if (moved) {
                                     if (originalPoint != null) {
                                         val target = originalPoint + (initialProjection.toWorld(pointer.position) - downInWorld)
@@ -222,12 +246,20 @@ fun SketchCanvas(
         val dash = PathEffect.dashPathEffect(floatArrayOf(7f * density, 5f * density))
         val labels = mutableListOf<DrawingLabel>()
         val obstacles = mutableListOf<Rect>()
+        val lines = mutableListOf<LabelLine>()
+        labelHits.clear()
+        fun addLines(points: List<Offset>, loop: Boolean) {
+            val count = if (loop && points.size >= 3) points.size else (points.size - 1).coerceAtLeast(0)
+            for (index in 0 until count) lines += LabelLine(points[index], points[(index + 1) % points.size])
+        }
+        addLines(screen, isClosed)
+        extraContours.forEach { addLines(it.vertices.map(projection::toScreen), it.closed) }
         drawRect(colors.paper)
-        drawSketchGrid(projection, colors, labels)
         if (screen.isEmpty() && extraContours.isEmpty() && objects.isEmpty() && !emptyHint.isNullOrBlank()) {
             labels += DrawingLabel(emptyHint, listOf(center), colors.ink, 14, LabelPriority.Dimension)
         }
         if (isClosed) drawPath(sketchPath(screen, closed = true), colors.areaFill)
+        drawSketchGrid(projection, colors, labels)
 
         extraContours.forEach { contour ->
             if (contour.vertices.size < 2) return@forEach
@@ -237,9 +269,14 @@ fun SketchCanvas(
                 SketchCanvasPathStyle.Cutout -> colors.outline
                 SketchCanvasPathStyle.Seam -> colors.seam
                 SketchCanvasPathStyle.Object -> colors.objectInk
+                SketchCanvasPathStyle.Guide -> colors.guide
             }
             if (contour.style == SketchCanvasPathStyle.Cutout) drawPath(path, colors.paper)
-            val effect = dash.takeUnless { contour.style == SketchCanvasPathStyle.Object }
+            val effect = when (contour.style) {
+                SketchCanvasPathStyle.Object -> null
+                SketchCanvasPathStyle.Guide -> PathEffect.dashPathEffect(floatArrayOf(2f * density, 4f * density))
+                else -> dash
+            }
             drawPath(path, color, style = Stroke(1.6f * density, pathEffect = effect))
         }
         if (screen.size >= 2) {
@@ -256,16 +293,10 @@ fun SketchCanvas(
             if (a == b) return
             val color = if (selected) colors.focus else colors.diagonal
             drawLine(color, a, b, (if (selected) 3.2f else 1.35f) * density, pathEffect = dash)
+            lines += LabelLine(a, b)
             if (showDimensions) {
-                val run = b - a
-                val normal = run.normal() * (18f * density)
-                val candidates = listOf(.5f, .37f, .63f, .26f, .74f).flatMap { fraction ->
-                    val anchor = a + run * fraction
-                    listOf(anchor + normal, anchor - normal, anchor + normal * 1.8f, anchor - normal * 1.8f)
-                }
-                val value = length?.let { fmt(it) } ?: "≈${fmt(world[from].dist(world[to]))}"
-                labels += DrawingLabel("$value см", candidates, color, if (selected) 15 else 13,
-                    if (selected) LabelPriority.Active else LabelPriority.Dimension, bold = selected)
+                drawDimension(a, b, (b - a).normal(), length ?: world[from].dist(world[to]),
+                    length != null, selected, colors, missingMeasurementColor, labels, SketchHit.Diagonal(from, to))
             }
         }
         fun Diagonal.matches(pair: Pair<Int, Int>) =
@@ -292,13 +323,15 @@ fun SketchCanvas(
                 val measured = sides.getOrNull(index)
                 val length = measured ?: world[index].dist(world[next])
                 val outward = (b - a).normal() * if (winding >= 0 || !isClosed) -1f else 1f
-                drawDimension(a, b, outward, length, measured != null, selected, colors, labels)
+                drawDimension(a, b, outward, length, measured != null, selected, colors, missingMeasurementColor, labels, SketchHit.Side(index))
             }
         }
 
-        if (showAngles) {
+        if (showAngles || measuredAngles.isNotEmpty()) {
             for (index in screen.indices) {
                 if (!isClosed && (index == 0 || index == screen.lastIndex)) continue
+                val enteredAngle = measuredAngles[index]
+                if (!showAngles && enteredAngle == null) continue
                 val joint = jointTangents[index]
                 val angle = if (joint != null) {
                     screenJoint(screen, index, joint)
@@ -306,24 +339,32 @@ fun SketchCanvas(
                     if (index in curvedEdges || (index + screen.size - 1) % screen.size in curvedEdges) continue
                     screenAngle(screen, index, winding, isClosed)
                 } ?: continue
-                drawAngle(screen[index], angle, angles?.getOrNull(index), index == selectedVertex, colors, labels)
+                drawAngle(screen[index], angle, enteredAngle ?: angles?.getOrNull(index), enteredAngle != null, index, index == selectedVertex, colors, labels)
             }
         }
         objects.forEach { drawSketchObject(it, projection, colors, labels, obstacles) }
         screen.forEachIndexed { index, point ->
             val name = vertexNames[index] ?: return@forEachIndexed
             val selected = index == selectedVertex || index == currentPreview?.index
-            val color = if (selected) colors.focus else colors.ink
-            if (selected) drawCircle(colors.focus.copy(alpha = 0.18f), 13f * density, point)
-            drawCircle(color, 5.6f * density, point)
-            drawCircle(colors.paper, 2.4f * density, point)
-            val distance = 17f * density
-            val dot = 13f * density
+            val color = if (selected) colors.focus else colors.outline
+            val radius = 17.25f * density
+            val innerRadius = 12.85f * density
+            if (selected) drawCircle(colors.focus.copy(alpha = 0.18f), 22f * density, point)
+            drawCircle(color, radius, point)
+            drawCircle(colors.paper, innerRadius, point)
+            vertexPaint.color = colors.ink.toArgb()
+            vertexPaint.typeface = semibold
+            vertexPaint.textSize = 13.sp.toPx()
+            val textWidth = vertexPaint.measureText(name)
+            val textHeight = vertexPaint.descent() - vertexPaint.ascent()
+            val textLimit = innerRadius * 1.6f
+            vertexPaint.textSize *= minOf(1f, textLimit / textWidth.coerceAtLeast(1f), textLimit / textHeight.coerceAtLeast(1f))
+            val baseline = point.y - (vertexPaint.ascent() + vertexPaint.descent()) / 2f
+            drawContext.canvas.nativeCanvas.drawText(name, point.x, baseline, vertexPaint)
+            val dot = 2f * (radius + density)
             obstacles += drawingLabelBounds(point, Size(dot, dot))
-            val candidates = listOf(Offset(0f, -distance), Offset(distance, 0f), Offset(-distance, 0f), Offset(0f, distance)).map { point + it }
-            labels += DrawingLabel(name, candidates, color, 13, LabelPriority.Vertex, bold = true)
         }
-        drawSketchLabels(labels, obstacles, labelPaint, colors.paper, regular, semibold)
+        drawSketchLabels(labels, obstacles, lines, labelHits, labelPaint, colors.paper, regular, semibold)
     }
 }
 
@@ -378,22 +419,23 @@ private data class SketchProjection(val worldCenter: Vec2, val screenCenter: Off
     )
 }
 
-private sealed interface SketchHit {
+internal sealed interface SketchHit {
     data class Vertex(val index: Int) : SketchHit
     data class Side(val index: Int) : SketchHit
+    data class Diagonal(val from: Int, val to: Int) : SketchHit
     object Blank : SketchHit
 }
+private data class LabelHit(val bounds: Rect, val hit: SketchHit)
 
-private fun findHit(
-    points: List<Vec2>,
+internal fun drawingGeometryHit(
+    screen: List<Offset>,
     closed: Boolean,
-    projection: SketchProjection,
     touch: Offset,
     density: Float,
     selectableVertices: Set<Int>,
     sampledEdges: Set<Int>,
+    diagonals: List<Pair<Int, Int>>,
 ): SketchHit {
-    val screen = points.map(projection::toScreen)
     val nearestVertex = screen.indices.filter { it in selectableVertices }.minByOrNull { (screen[it] - touch).getDistanceSquared() }
     if (nearestVertex != null && (screen[nearestVertex] - touch).getDistance() <= 20f * density) {
         return SketchHit.Vertex(nearestVertex)
@@ -409,7 +451,18 @@ private fun findHit(
             nearestSide = index
         }
     }
-    return nearestSide?.let { SketchHit.Side(it) } ?: SketchHit.Blank
+    if (nearestSide != null) return SketchHit.Side(nearestSide)
+    var nearestDiagonal: Pair<Int, Int>? = null
+    bestDistance = 13f * density
+    for ((from, to) in diagonals) {
+        if (from !in screen.indices || to !in screen.indices || from == to) continue
+        val distance = segmentDistance(touch, screen[from], screen[to])
+        if (distance <= bestDistance) {
+            bestDistance = distance
+            nearestDiagonal = from to to
+        }
+    }
+    return nearestDiagonal?.let { SketchHit.Diagonal(it.first, it.second) } ?: SketchHit.Blank
 }
 
 private fun segmentDistance(point: Offset, start: Offset, end: Offset): Float {
@@ -465,29 +518,19 @@ private fun DrawScope.drawDimension(
     measured: Boolean,
     selected: Boolean,
     colors: CanvasColors,
+    missingMeasurementColor: Color,
     labels: MutableList<DrawingLabel>,
+    hit: SketchHit,
 ) {
-    val color = if (selected) colors.focus else colors.ink
-    val shift = outward * (32f * density)
-    val from = a + shift
-    val to = b + shift
-    if ((to - from).getDistance() >= 26f * density) {
-        val endpoints = listOf(a to from, b to to)
-        endpoints.forEach { (point, tick) ->
-            drawLine(color.copy(alpha = 0.43f), point + outward * (7f * density), tick + outward * (4f * density), density)
-        }
-        drawLine(color.copy(alpha = if (selected) .8f else .50f), from, to, if (selected) 1.6f * density else density)
-        val run = (b - a).unit()
-        val tickSize = (run + outward) * (3f * density)
-        endpoints.forEach { (_, tick) -> drawLine(color, tick - tickSize, tick + tickSize, density) }
-    }
-    val prefix = if (measured) "" else "≈"
-    val middle = (from + to) / 2f
-    val run = (to - from) * .18f
+    val color = if (!selected && hit is SketchHit.Diagonal) colors.diagonal else colors.ink
     val middleOnWall = (a + b) / 2f
-    val candidates = listOf(middle, middle + run, middle - run, middle + shift, middleOnWall - shift)
-    labels += DrawingLabel("$prefix${fmt(length)} см", candidates, color, if (selected) 15 else 13,
-        if (selected) LabelPriority.Active else LabelPriority.Dimension, bold = selected)
+    val candidates = dimensionLabelCandidates(middleOnWall, outward, density)
+    labels += DrawingLabel("${fmt(length)} см", candidates, color, if (selected) 15 else 13,
+        if (selected) LabelPriority.Active else LabelPriority.Dimension, bold = selected, leaderAnchor = middleOnWall,
+        hit = hit,
+        background = if (measured) null else missingMeasurementColor.copy(alpha = 0.10f).compositeOver(colors.paper),
+        outline = if (!measured) missingMeasurementColor.copy(alpha = 0.48f)
+            else (if (selected) colors.focus else colors.dimensionLine).copy(alpha = 0.48f))
 }
 
 private data class SketchAngle(val start: Float, val sweep: Float, val radiusLimit: Float)
@@ -527,13 +570,15 @@ private fun DrawScope.drawAngle(
     point: Offset,
     angle: SketchAngle,
     measured: Double?,
+    hasMeasured: Boolean,
+    index: Int,
     selected: Boolean,
     colors: CanvasColors,
     labels: MutableList<DrawingLabel>,
 ) {
     val radius = minOf(22f * density, angle.radiusLimit)
     if (radius < 7f * density) return
-    val color = if (selected) colors.focus else colors.seam
+    val color = if (selected) colors.focus else colors.dimensionLine
     drawArc(
         color = color.copy(alpha = if (selected) .95f else .66f),
         startAngle = angle.start,
@@ -544,12 +589,16 @@ private fun DrawScope.drawAngle(
         style = Stroke((if (selected) 2f else 1f) * density)
     )
     val middle = (angle.start + angle.sweep / 2f) * PI / 180.0
-    val labelRadius = radius + 13f * density
+    val labelRadius = if (hasMeasured) 60f * density else radius + 13f * density
     val offset = Offset((cos(middle) * labelRadius).toFloat(), (sin(middle) * labelRadius).toFloat())
     val value = measured ?: abs(angle.sweep).toDouble()
-    val candidates = listOf(point + offset, point + offset * 1.25f, point + offset * 1.5f)
-    labels += DrawingLabel("${value.roundToInt()}°", candidates, color, if (selected) 15 else 12,
-        if (selected) LabelPriority.Active else LabelPriority.Angle, bold = selected)
+    val candidates = if (hasMeasured) dimensionLabelCandidates(point, offset.unit(), density)
+        else listOf(point + offset, point + offset * 1.25f, point + offset * 1.5f)
+    val angleText = if (hasMeasured) fmt(value) else value.roundToInt().toString()
+    labels += DrawingLabel("$angleText°", candidates, colors.ink, if (selected) 15 else 12,
+        if (selected) LabelPriority.Active else LabelPriority.Angle, bold = selected,
+        leaderAnchor = point.takeIf { hasMeasured }, hit = SketchHit.Vertex(index).takeIf { hasMeasured },
+        outline = color.copy(alpha = 0.48f))
 }
 
 private fun signedArea(points: List<Offset>): Double {
@@ -626,7 +675,7 @@ private fun DrawScope.drawSketchObject(
     }
 }
 
-private enum class LabelPriority { Active, Vertex, Dimension, Object, Angle, Scale }
+private enum class LabelPriority { Active, Dimension, Object, Angle, Scale }
 
 private data class DrawingLabel(
     val text: String,
@@ -635,11 +684,17 @@ private data class DrawingLabel(
     val sizeSp: Int,
     val priority: LabelPriority,
     val bold: Boolean = false,
+    val leaderAnchor: Offset? = null,
+    val hit: SketchHit? = null,
+    val background: Color? = null,
+    val outline: Color? = null,
 )
 
 private fun DrawScope.drawSketchLabels(
     labels: List<DrawingLabel>,
     obstacles: MutableList<Rect>,
+    lines: List<LabelLine>,
+    hitTargets: MutableList<LabelHit>,
     paint: Paint,
     paper: Color,
     regular: Typeface,
@@ -651,16 +706,32 @@ private fun DrawScope.drawSketchLabels(
         paint.color = label.color.toArgb()
         paint.textSize = label.sizeSp.sp.toPx()
         paint.typeface = if (label.bold) semibold else regular
-        val badge = Size(paint.measureText(label.text) + 8f * density, paint.descent() - paint.ascent() + 2f * density)
-        val position = findDrawingLabelPosition(badge, viewport, label.candidates, obstacles) ?: continue
+        val textWidth = paint.measureText(label.text)
+        val textHeight = paint.descent() - paint.ascent()
+        val badge = if (label.leaderAnchor != null) {
+            val height = textHeight + 8f * density
+            Size(maxOf(textWidth + 16f * density, height), height)
+        }
+            else Size(textWidth + 8f * density, textHeight + 2f * density)
+        val position = findDrawingLabelPosition(badge, viewport, label.candidates, obstacles, lines, label.leaderAnchor) ?: continue
         val bounds = drawingLabelBounds(position, badge)
         obstacles += bounds.inflate(2f * density)
-        drawRoundRect(
-            color = paper,
-            topLeft = bounds.topLeft,
-            size = badge,
-            cornerRadius = CornerRadius(4f * density)
-        )
+        val anchor = label.leaderAnchor
+        if (anchor != null) {
+            val faint = label.outline ?: label.color.copy(alpha = 0.32f)
+            val corners = CornerRadius(badge.height / 2f)
+            drawLine(faint, anchor, roundedLabelEdgeTowards(position, badge, anchor), strokeWidth = density)
+            drawRoundRect(label.background ?: paper, topLeft = bounds.topLeft, size = badge, cornerRadius = corners)
+            drawRoundRect(faint, topLeft = bounds.topLeft, size = badge, cornerRadius = corners, style = Stroke(width = density))
+        } else {
+            drawRoundRect(
+                color = paper,
+                topLeft = bounds.topLeft,
+                size = badge,
+                cornerRadius = CornerRadius(4f * density)
+            )
+        }
+        label.hit?.let { hitTargets += LabelHit(bounds.inflate(4f * density), it) }
         val baseline = position.y - (paint.ascent() + paint.descent()) / 2f
         drawContext.canvas.nativeCanvas.drawText(label.text, position.x, baseline, paint)
     }

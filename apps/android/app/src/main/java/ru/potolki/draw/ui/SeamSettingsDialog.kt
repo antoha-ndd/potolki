@@ -136,7 +136,7 @@ fun SeamSettingsDialog(
                             label = { Text("Отступ ${index + 1}, см") }, singleLine = true,
                             isError = offset == null || offset in misses,
                             keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
-                            modifier = Modifier.weight(1f)
+                            modifier = Modifier.weight(1f), colors = aprioriTextFieldColors()
                         )
                         if (signedOffset) TextButton(onClick = {
                             offsetText = ArrayList(offsetText).apply {
@@ -171,12 +171,12 @@ fun SeamSettingsDialog(
                     OutlinedTextField(
                         shrinkXText, { shrinkXText = it }, Modifier.weight(1f), singleLine = true,
                         label = { Text("Усадка X, %") }, isError = shrinkX == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), colors = aprioriTextFieldColors()
                     )
                     OutlinedTextField(
                         shrinkYText, { shrinkYText = it }, Modifier.weight(1f), singleLine = true,
                         label = { Text("Усадка Y, %") }, isError = shrinkY == null,
-                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal)
+                        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal), colors = aprioriTextFieldColors()
                     )
                 }
                 Text("X — вдоль выбранной линии, Y — поперёк.", style = MaterialTheme.typography.bodySmall)

@@ -58,7 +58,7 @@ data class OrderQuery(
             OrderSort.CreatedAsc -> filtered.sortedBy { it.date }
             OrderSort.Client -> filtered.sortedBy { clients.find(it.clientId)?.shortName?.lowercase().orEmpty() }
             OrderSort.AreaDesc -> filtered.sortedByDescending { it.totalAreaM2 }
-            OrderSort.Number -> filtered.sortedByDescending { it.number }
+            OrderSort.Number -> filtered.sortedWith(compareByDescending<Order> { it.numberSeries }.thenByDescending { it.number })
         }
     }
 

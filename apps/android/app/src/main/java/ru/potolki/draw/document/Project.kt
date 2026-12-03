@@ -15,7 +15,7 @@ private fun newOrderId(): String = UUID.randomUUID().toString()
  */
 data class Order(
     val id: String = newOrderId(),
-    /** Номер заказа. Присваивается автоматически и уникален внутри проекта. */
+    /** Порядковая часть номера. */
     val number: Int = 0,
     /** Клиент из справочника; пусто, пока его не выбрали. */
     val clientId: String? = null,
@@ -31,6 +31,9 @@ data class Order(
     val archived: Boolean = false,
     val ceilings: List<DrawingDocument> = listOf(DrawingDocument(title = "Потолок 1")),
     val activeCeilingId: String = ceilings.first().id,
+    val numberDeviceCode: String = "",
+    val numberPrefix: String = "",
+    val numberDisplay: String = "",
 ) {
     init {
         require(ceilings.isNotEmpty()) { "У заказа должен быть хотя бы один потолок" }
@@ -39,8 +42,9 @@ data class Order(
 
     val current: DrawingDocument get() = ceilings.first { it.id == activeCeilingId }
 
-    /** Как заказ подписывается в списке: номер и дата, обе величины заполняются сами. */
-    val displayName: String get() = if (number > 0) "Заказ №$number" else "Заказ"
+    val numberLabel: String get() = numberDisplay.ifEmpty { formatOrderNumber(numberPrefix, numberDeviceCode, number) }
+    internal val numberSeries: String get() = orderNumberSeries(numberPrefix, numberDeviceCode)
+    val displayName: String get() = if (number > 0) "Заказ №$numberLabel" else "Заказ"
 
     /** Total area of every ceiling in the order, in square metres, openings subtracted. */
     val totalAreaM2: Double get() = ceilings.sumOf { it.netAreaCm2 } / 10_000.0
@@ -144,10 +148,10 @@ data class Project(
     fun newOrder(): Project = save(Order(number = nextNumber))
 
     /**
-     * Приводит номера к 1..N по порядку списка. Нужен для данных прошлых версий, где номера
-     * не было, и после удаления заказа, чтобы не оставалось дыр в нумерации.
+     * Нумерует старый список по порядку. Новые заказы получают постоянный номер при записи в БД.
      */
     fun renumbered(): Project {
+        if (orders.any { it.numberDeviceCode.isNotEmpty() }) return this
         if (orders.withIndex().all { (index, order) -> order.number == index + 1 }) return this
         return copy(orders = orders.mapIndexed { index, order -> order.copy(number = index + 1) })
     }

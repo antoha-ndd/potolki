@@ -18,6 +18,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.*
 import androidx.compose.runtime.*
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
@@ -29,10 +30,13 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
@@ -43,6 +47,7 @@ import java.time.LocalDate
 import java.time.ZoneOffset
 import ru.potolki.draw.R
 import ru.potolki.draw.document.Client
+import ru.potolki.draw.document.ClientAddress
 import ru.potolki.draw.document.ClientDirectory
 import ru.potolki.draw.document.ClientKind
 import ru.potolki.draw.document.DrawingDocument
@@ -62,7 +67,7 @@ import ru.potolki.draw.ui.components.StatusPill
 import ru.potolki.draw.ui.components.StatusPlaceholder
 import ru.potolki.draw.ui.theme.NumericText
 import ru.potolki.draw.ui.theme.PotolkiTheme
-import ru.potolki.draw.ui.theme.ORDER_DETAILS_MIN_WIDTH_DP
+import ru.potolki.draw.ui.theme.ThemeMode
 import ru.potolki.draw.ui.theme.ORDER_TABLE_MIN_WIDTH_DP
 import ru.potolki.draw.ui.theme.Sizes
 
@@ -88,10 +93,12 @@ internal sealed interface Route {
     data class CeilingRoute(val orderId: String, val ceilingId: String) : Route
 }
 
+internal fun showMainMenu(current: Route): Boolean = current !is Route.CeilingRoute
+
 /** The app shell: it owns the project and routes between the sections and screens. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun PotolkiApp() {
+internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit) {
     val context = LocalContext.current
     val store = remember { DrawingStore(context.applicationContext) }
     var project by remember { mutableStateOf(store.loadProject()) }
@@ -99,6 +106,7 @@ fun PotolkiApp() {
     val loadedCatalog = remember { runCatching { materialStore.load() } }
     var catalog by remember { mutableStateOf(loadedCatalog.getOrElse { MaterialCatalog() }) }
     var warning by remember { mutableStateOf(store.lastProjectLoad?.warning) }
+    var creationError by remember { mutableStateOf<String?>(null) }
     var warningAcknowledged by remember { mutableStateOf(false) }
     var route by remember { mutableStateOf<Route>(Route.Orders()) }
 
@@ -122,35 +130,44 @@ fun PotolkiApp() {
         return true
     }
 
-    val drawerState = rememberDrawerState(DrawerValue.Closed)
-    val scope = rememberCoroutineScope()
+    var menuExpanded by rememberSaveable { mutableStateOf(false) }
     fun navigate(target: Route) {
         route = target
-        scope.launch { drawerState.close() }
     }
-    fun openDrawer() { scope.launch { drawerState.open() } }
+    fun toggleMenu() { menuExpanded = !menuExpanded }
 
+    Row(Modifier.fillMaxSize()) {
+        if (showMainMenu(route)) {
+            AppDrawer(current = route, expanded = menuExpanded, onToggle = ::toggleMenu, onNavigate = ::navigate)
+        }
+        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+            val availableWidth = maxWidth
     when (val current = route) {
         is Route.Orders, is Route.Clients, is Route.Materials, is Route.Exchange, is Route.Settings -> {
-            ModalNavigationDrawer(
-                drawerState = drawerState,
-                drawerContent = { AppDrawer(current = current, onNavigate = ::navigate) },
-            ) {
                 when (current) {
                     is Route.Orders -> OrdersScreen(
                         project = project,
                         warning = warning,
+                        creationError = creationError,
                         onAcknowledgeWarning = { warning = null; warningAcknowledged = true },
                         onOpenOrder = { route = Route.OrderRoute(it) },
                         onCreateOrder = {
-                            // Номер и дата заполняются сами; первый потолок заводится сразу, и
-                            // замерщик оказывается на пустом холсте, а не на форме.
-                            val created = Order(number = project.nextNumber)
-                            persist(project.save(created).renumbered())
-                            route = Route.CeilingRoute(created.id, created.ceilings.first().id)
+                            if (!blocked) {
+                                runCatching { store.createOrder(project) }.onSuccess { updated ->
+                                    if (updated != null) {
+                                        creationError = null
+                                        project = updated
+                                        route = Route.CeilingRoute(updated.current.id, updated.current.activeCeilingId)
+                                    } else {
+                                        creationError = "Укажите код планшета и настройте нумерацию в разделе «Настройки»."
+                                    }
+                                }.onFailure {
+                                    creationError = "Не удалось создать заказ. Попробуйте ещё раз."
+                                }
+                            }
                         },
-                        onDeleteOrder = { id -> persist(project.remove(id).renumbered()) },
-                        onRestoreOrder = { order -> persist(project.save(order).renumbered()) },
+                        onDeleteOrder = { id -> persist(project.remove(id)) },
+                        onRestoreOrder = { order -> persist(project.save(order)) },
                         onArchiveOrder = { id -> persist(project.setArchived(id, archived = true)) },
                         onUnarchiveOrder = { id -> persist(project.setArchived(id, archived = false)) },
                         canRestore = store.hasProjectBackup(),
@@ -160,18 +177,17 @@ fun PotolkiApp() {
                                 warningAcknowledged = true
                             }
                         },
-                        onOpenMenu = ::openDrawer,
+                        availableWidth = availableWidth,
                         clientFilterId = current.clientFilterId,
                     )
                     is Route.Clients -> ClientsScreen(
                         directory = project.clients,
                         onSaveClient = { client -> persist(project.saveClient(client)) },
                         onDeleteClient = { id -> persist(project.removeClient(id)) },
-                        onOpenMenu = ::openDrawer,
                         onOpenClientOrders = { id -> navigate(Route.Orders(clientFilterId = id)) },
                     )
                     is Route.Materials -> Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-                        TopLevelHeader("Материалы", { openDrawer() })
+                        TopLevelHeader("Материалы")
                         if (loadedCatalog.isFailure) {
                             Text("Справочник не удалось открыть", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
                         } else {
@@ -181,16 +197,19 @@ fun PotolkiApp() {
                     is Route.Exchange -> PlaceholderScreen(
                         title = "Обмен данными",
                         description = "Раздел появится в следующих версиях: выгрузка DXF/SVG и спецификации в цех.",
-                        onOpenMenu = ::openDrawer,
                     )
-                    is Route.Settings -> PlaceholderScreen(
-                        title = "Настройки",
-                        description = "Настройки приложения появятся в следующих версиях.",
-                        onOpenMenu = ::openDrawer,
+                    is Route.Settings -> AddressSettingsScreen(
+                        loadNumbering = store::orderNumberFormat,
+                        saveNumbering = { format ->
+                            store.configureOrderNumberFormat(format).also { saved ->
+                                if (saved) project = store.loadProject()
+                            }
+                        },
+                        themeMode = themeMode,
+                        onThemeChange = onThemeChange,
                     )
                     else -> Unit
                 }
-            }
         }
         is Route.OrderRoute -> {
             val order = project.orders.firstOrNull { it.id == current.orderId }
@@ -228,52 +247,58 @@ fun PotolkiApp() {
             }
         }
     }
+        }
+    }
 }
 
 /** Содержимое бокового меню (spec: скрываемое меню главной страницы). */
 @Composable
-private fun AppDrawer(current: Route, onNavigate: (Route) -> Unit) {
-    ModalDrawerSheet {
-        Column(Modifier.padding(16.dp).statusBarsPadding()) {
-            Text("Априори", style = MaterialTheme.typography.headlineSmall)
-            Text("Замер потолков", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+private fun AppDrawer(current: Route, expanded: Boolean, onToggle: () -> Unit, onNavigate: (Route) -> Unit) {
+    Surface(Modifier.width(if (expanded) 216.dp else 64.dp).fillMaxHeight(), color = PotolkiTheme.drawingPanels.toolbar, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onToggle) {
+                    Icon(painterResource(R.drawable.ic_menu), contentDescription = if (expanded) "Свернуть меню" else "Развернуть меню")
+                }
+                if (expanded) Text("Априори", style = MaterialTheme.typography.titleLarge)
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
+            DrawerEntry("Заказы", R.drawable.ic_orders, current is Route.Orders || current is Route.OrderRoute || current is Route.CeilingRoute, expanded) { onNavigate(Route.Orders()) }
+            DrawerEntry("Клиенты", R.drawable.ic_person, current is Route.Clients, expanded) { onNavigate(Route.Clients) }
+            DrawerEntry("Материалы", R.drawable.ic_tag, current is Route.Materials, expanded) { onNavigate(Route.Materials) }
+            DrawerEntry("Обмен данными", R.drawable.ic_sync, current is Route.Exchange, expanded) { onNavigate(Route.Exchange) }
+            DrawerEntry("Настройки", R.drawable.ic_settings, current is Route.Settings, expanded) { onNavigate(Route.Settings) }
         }
-        HorizontalDivider(color = MaterialTheme.colorScheme.outline)
-        DrawerEntry("Заказы", R.drawable.ic_orders, current is Route.Orders) { onNavigate(Route.Orders()) }
-        DrawerEntry("Клиенты", R.drawable.ic_person, current is Route.Clients) { onNavigate(Route.Clients) }
-        DrawerEntry("Материалы", R.drawable.ic_tag, current is Route.Materials) { onNavigate(Route.Materials) }
-        DrawerEntry("Обмен данными", R.drawable.ic_sync, current is Route.Exchange) { onNavigate(Route.Exchange) }
-        DrawerEntry("Настройки", R.drawable.ic_settings, current is Route.Settings) { onNavigate(Route.Settings) }
     }
 }
 
 @Composable
-private fun DrawerEntry(label: String, icon: Int, selected: Boolean, onClick: () -> Unit) {
-    NavigationDrawerItem(
-        label = { Text(label) },
-        icon = { Icon(painterResource(icon), contentDescription = null) },
-        selected = selected,
+private fun DrawerEntry(label: String, icon: Int, selected: Boolean, expanded: Boolean, onClick: () -> Unit) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 2.dp),
+        shape = MaterialTheme.shapes.medium,
+        color = if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent,
         onClick = onClick,
-        modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
-    )
+    ) {
+        Row(Modifier.heightIn(min = 48.dp).padding(horizontal = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            Icon(painterResource(icon), contentDescription = label, modifier = Modifier.size(24.dp))
+            if (expanded) Text(label, Modifier.padding(start = 16.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
+        }
+    }
 }
 
-/** Шапка раздела верхнего уровня: кнопка меню слева, заголовок и необязательный хвост. */
+/** Шапка раздела верхнего уровня. */
 @Composable
-private fun TopLevelHeader(
+internal fun TopLevelHeader(
     title: String,
-    onOpenMenu: () -> Unit,
     subtitle: String? = null,
     trailing: (@Composable () -> Unit)? = null,
 ) {
-    Row(Modifier.fillMaxWidth().padding(start = 4.dp, end = 8.dp, top = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-        IconButton(onOpenMenu) {
-            Icon(painterResource(R.drawable.ic_menu), contentDescription = "Меню", tint = MaterialTheme.colorScheme.onSurface)
-        }
+    Row(Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(start = 4.dp, end = 8.dp, top = 8.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(title, style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis, color = PotolkiTheme.app.onBrand)
             if (subtitle != null) {
-                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(subtitle, style = MaterialTheme.typography.bodySmall, color = PotolkiTheme.app.onBrand)
             }
         }
         if (trailing != null) trailing()
@@ -286,7 +311,6 @@ private fun ClientsScreen(
     directory: ClientDirectory,
     onSaveClient: (Client) -> Unit,
     onDeleteClient: (String) -> Unit,
-    onOpenMenu: () -> Unit,
     onOpenClientOrders: (String) -> Unit,
 ) {
     var query by remember { mutableStateOf("") }
@@ -303,13 +327,10 @@ private fun ClientsScreen(
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
             // Шапка: меню, «Клиенты» и поиск в одной строке.
             Row(
-                Modifier.fillMaxWidth().padding(start = 4.dp, end = 12.dp, top = 8.dp),
+                Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(start = 4.dp, end = 12.dp, top = 8.dp, bottom = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                IconButton(onOpenMenu) {
-                    Icon(painterResource(R.drawable.ic_menu), contentDescription = "Меню", tint = MaterialTheme.colorScheme.onSurface)
-                }
-                Text("Клиенты", style = MaterialTheme.typography.headlineLarge)
+                Text("Клиенты", style = MaterialTheme.typography.headlineLarge, color = PotolkiTheme.app.onBrand)
                 if (draft == null) {
                     Spacer(Modifier.width(12.dp))
                     OutlinedTextField(
@@ -318,7 +339,7 @@ private fun ClientsScreen(
                         Modifier.weight(1f),
                         placeholder = { Text("Имя, ИНН, телефон…") },
                         singleLine = true,
-                        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) },
+                        leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, colors = aprioriTextFieldColors(),
                     )
                 } else {
                     Spacer(Modifier.weight(1f))
@@ -396,9 +417,9 @@ private fun ClientsScreen(
 
 /** Пустой раздел-заглушка для будущих возможностей. */
 @Composable
-private fun PlaceholderScreen(title: String, description: String, onOpenMenu: () -> Unit) {
+private fun PlaceholderScreen(title: String, description: String) {
     Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding()) {
-        TopLevelHeader(title = title, onOpenMenu = onOpenMenu)
+        TopLevelHeader(title = title)
         Box(Modifier.fillMaxSize().padding(24.dp), contentAlignment = Alignment.Center) {
             Column(horizontalAlignment = Alignment.CenterHorizontally) {
                 Text(title, style = MaterialTheme.typography.titleLarge, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
@@ -414,6 +435,7 @@ private fun PlaceholderScreen(title: String, description: String, onOpenMenu: ()
 private fun OrdersScreen(
     project: Project,
     warning: String?,
+    creationError: String?,
     onAcknowledgeWarning: () -> Unit,
     onOpenOrder: (String) -> Unit,
     onCreateOrder: () -> Unit,
@@ -423,7 +445,7 @@ private fun OrdersScreen(
     onUnarchiveOrder: (String) -> Unit,
     canRestore: Boolean,
     onRestore: () -> Unit,
-    onOpenMenu: () -> Unit,
+    availableWidth: Dp,
     clientFilterId: String? = null,
 ) {
     var query by remember(clientFilterId) { mutableStateOf(OrderQuery(clientId = clientFilterId)) }
@@ -452,7 +474,7 @@ private fun OrdersScreen(
         onDeleteOrder(order.id)
         scope.launch {
             val result = snackbarHostState.showSnackbar(
-                message = "Заказ №${order.number} удалён",
+                message = "${order.displayName} удалён",
                 actionLabel = "Отменить",
                 duration = SnackbarDuration.Long,
             )
@@ -467,7 +489,7 @@ private fun OrdersScreen(
         scope.launch {
             val answer = withTimeoutOrNull(3000) {
                 snackbarHostState.showSnackbar(
-                    message = if (toArchive) "Заказ №${order.number} в архиве" else "Заказ №${order.number} возвращён из архива",
+                    message = if (toArchive) "${order.displayName} в архиве" else "${order.displayName} возвращён из архива",
                     actionLabel = "Отменить",
                     duration = SnackbarDuration.Indefinite,
                 )
@@ -490,7 +512,7 @@ private fun OrdersScreen(
         }
     }
     val configuration = LocalConfiguration.current
-    val wide = configuration.screenWidthDp >= ORDER_TABLE_MIN_WIDTH_DP * configuration.fontScale.coerceAtLeast(1f)
+    val wide = availableWidth.value >= ORDER_TABLE_MIN_WIDTH_DP * configuration.fontScale.coerceAtLeast(1f)
     val filterClient = project.clients.find(query.clientId)
     val statusOptions = remember(project.orders) { (OrderStatus.values + OrderQuery().availableStatuses(project.orders)).distinct() }
 
@@ -514,22 +536,19 @@ private fun OrdersScreen(
                                     Icon(painterResource(R.drawable.ic_close), contentDescription = "Очистить поиск")
                                 }
                             }
-                        } else null,
+                        } else null, colors = aprioriTextFieldColors(),
                     )
                 }
                 Row(
-                    Modifier.fillMaxWidth().padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
+                    Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    IconButton(onOpenMenu) {
-                        Icon(painterResource(R.drawable.ic_menu), contentDescription = "Меню", tint = MaterialTheme.colorScheme.onSurface)
-                    }
-                    Text("Заказы", style = MaterialTheme.typography.headlineLarge)
+                    Text("Заказы", style = MaterialTheme.typography.headlineLarge, color = PotolkiTheme.app.onBrand)
                     Spacer(Modifier.weight(1f))
                     if (wide) search(Modifier.width(360.dp))
                     if (canRestore) Box {
                         IconButton({ menuOpen = true }) {
-                            Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия", tint = PotolkiTheme.app.onBrand)
                         }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
                             DropdownMenuItem(
@@ -656,6 +675,9 @@ private fun OrdersScreen(
                         }
                     }
                 }
+                creationError?.let {
+                    Text(it, Modifier.padding(horizontal = 16.dp, vertical = 4.dp), color = MaterialTheme.colorScheme.error)
+                }
 
                 if (visible.isEmpty()) {
                     Column(
@@ -751,7 +773,7 @@ private fun OrderTable(
                         modifier = Modifier.background(zebra).clickable { onOpen(order.id) }.padding(vertical = 8.dp),
                         identity = {
                             Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                                Text("№${order.number}", style = MaterialTheme.typography.titleMedium)
+                                Text(if (order.number > 0) "№${order.numberLabel}" else "Без номера", style = MaterialTheme.typography.bodyMedium)
                                 OrderSecondaryText(order.date.takeIf { it.isNotBlank() }?.let(::isoToShort) ?: "—")
                             }
                         },
@@ -902,7 +924,11 @@ private fun OrderCard(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                    OrderSecondaryText(listOfNotNull("№${order.number}", order.date.takeIf { it.isNotBlank() }?.let(::isoToShort)).joinToString(" · "))
+                    Text(
+                        listOfNotNull(if (order.number > 0) "№${order.numberLabel}" else "Без номера", order.date.takeIf { it.isNotBlank() }?.let(::isoToShort)).joinToString(" · "),
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
                     Text(order.address.ifBlank { "Адрес не указан" }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
                     OrderSecondaryText(client?.fullName ?: "Клиент не указан")
                     Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -923,7 +949,7 @@ private fun OrderActions(order: Order, canDelete: Boolean, onArchive: () -> Unit
     var open by remember { mutableStateOf(false) }
     Box {
         IconButton({ open = true }) {
-            Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия заказа №${order.number}")
+            Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия · ${order.displayName}")
         }
         DropdownMenu(open, { open = false }) {
             DropdownMenuItem(
@@ -945,7 +971,7 @@ private fun OrderActions(order: Order, canDelete: Boolean, onArchive: () -> Unit
     }
 }
 
-/** Экран заказа: потолки и данные (spec §4.2). Планшет — две панели, телефон — вкладки. */
+/** Экран заказа с вкладками данных и потолков. */
 @Composable
 private fun OrderScreen(
     order: Order,
@@ -958,75 +984,73 @@ private fun OrderScreen(
     onClientSaved: (Client) -> Unit,
     onOpenClientOrders: (String) -> Unit,
 ) {
-    val configuration = LocalConfiguration.current
-    val wide = configuration.screenWidthDp >= ORDER_DETAILS_MIN_WIDTH_DP * configuration.fontScale.coerceAtLeast(1f)
     var tab by remember(order.id) { mutableIntStateOf(0) }
+    var choosingAddress by remember(order.id) { mutableStateOf(false) }
+    var editingClient by remember(order.id) { mutableStateOf<Client?>(null) }
     val measurements = remember(order.ceilings) { OrderMeasurements(order.ceilings) }
+
+    editingClient?.let { draft ->
+        BackHandler { editingClient = null }
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ editingClient = null }) { Text("‹ Назад к заказу") }
+                    Text("Клиент", style = MaterialTheme.typography.titleLarge)
+                }
+                ClientEditorPanel(
+                    client = draft,
+                    directory = directory,
+                    isNew = directory.find(draft.id) == null,
+                    onSave = { saved -> editingClient = null; onClientSaved(saved) },
+                    onCancel = { editingClient = null },
+                    onOpenOrders = if (directory.find(draft.id) != null) ({ onOpenClientOrders(draft.id) }) else null,
+                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
+                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                )
+            }
+        }
+        return
+    }
+
+    if (choosingAddress) {
+        BackHandler { choosingAddress = false }
+        Surface(Modifier.fillMaxSize()) {
+            Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
+                Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TextButton({ choosingAddress = false }) { Text("‹ Назад") }
+                    Text("Адрес заказа", style = MaterialTheme.typography.titleLarge)
+                }
+                AddressEditor(
+                    current = order.address,
+                    client = client,
+                    onSave = { onOrderChange(order.copy(address = it)) },
+                    onAddAddress = { address -> client?.let { onClientSaved(it.copy(addresses = it.addresses + address)) } },
+                    onDone = { choosingAddress = false },
+                )
+            }
+        }
+        return
+    }
 
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 1240.dp).fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
-            Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium, modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)) {
-                Column(Modifier.fillMaxWidth().padding(start = 12.dp, end = 16.dp, bottom = 12.dp)) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(onBack, contentPadding = PaddingValues(horizontal = 4.dp)) { Text("‹ Заказы") }
-                        Text(order.displayName, Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.headlineLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        Column(Modifier.weight(1f), verticalArrangement = Arrangement.spacedBy(5.dp)) {
-                            Text(order.address.ifBlank { "Адрес не указан" }, style = MaterialTheme.typography.titleMedium, maxLines = 2, overflow = TextOverflow.Ellipsis)
-                            OrderStage(order)
-                        }
-                        Column(horizontalAlignment = Alignment.End) {
-                            val area = measurements.areaM2
-                            Text(area?.let { "${fmt(it)} м²" } ?: "—", style = NumericText.large)
-                            OrderSecondaryText(
-                                when {
-                                    area == null -> "Площадь"
-                                    !measurements.allReady -> "Готовые потолки"
-                                    else -> "Общая площадь"
-                                }
-                            )
-                        }
-                    }
-                }
+            Row(Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
+                TextButton(onBack, contentPadding = PaddingValues(horizontal = 4.dp), colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказы") }
             }
-
-            if (wide) {
-                Row(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    CeilingsPanel(
-                        order = order,
-                        measurements = measurements,
-                        onOrderChange = onOrderChange,
-                        onOpenCeiling = onOpenCeiling,
-                        modifier = Modifier.weight(1.7f).fillMaxHeight(),
-                    )
-                    DataPanel(
-                        order = order,
-                        client = client,
-                        directory = directory,
-                        onOrderChange = onOrderChange,
-                        onClientSelected = onClientSelected,
-                        onClientSaved = onClientSaved,
-                        onOpenClientOrders = onOpenClientOrders,
-                        modifier = Modifier.weight(1f).fillMaxHeight(),
-                    )
-                }
+            TabRow(selectedTabIndex = tab, containerColor = PotolkiTheme.drawingPanels.header) {
+                Tab(tab == 0, { tab = 0 }, text = { Text("Данные заказа") })
+                Tab(tab == 1, { tab = 1 }, text = { Text("Потолки") })
+            }
+            if (tab == 0) {
+                DataPanel(order, measurements, client, directory, onOrderChange, onClientSelected, { editingClient = it }, { choosingAddress = true }, Modifier.weight(1f).padding(horizontal = 12.dp))
             } else {
-                TabRow(selectedTabIndex = tab) {
-                    Tab(tab == 0, { tab = 0 }, text = { Text("Потолки") })
-                    Tab(tab == 1, { tab = 1 }, text = { Text("Данные") })
-                }
-                if (tab == 0) {
-                    CeilingsPanel(order, measurements, onOrderChange, onOpenCeiling, Modifier.weight(1f))
-                } else {
-                    DataPanel(order, client, directory, onOrderChange, onClientSelected, onClientSaved, onOpenClientOrders, Modifier.weight(1f).padding(horizontal = 12.dp))
-                }
+                CeilingsPanel(order, measurements, onOrderChange, onOpenCeiling, Modifier.weight(1f).padding(horizontal = 12.dp))
             }
         }
     }
 }
 
-/** Плитки потолков с миниатюрами (левая панель / первая вкладка). */
+/** Плитки потолков с миниатюрами. */
 @Composable
 private fun CeilingsPanel(
     order: Order,
@@ -1117,34 +1141,83 @@ private fun CeilingsPanel(
 @Composable
 private fun DataPanel(
     order: Order,
+    measurements: OrderMeasurements,
     client: Client?,
     directory: ClientDirectory,
     onOrderChange: (Order) -> Unit,
     onClientSelected: (String?) -> Unit,
-    onClientSaved: (Client) -> Unit,
-    onOpenClientOrders: (String) -> Unit,
+    onEditClient: (Client) -> Unit,
+    onChooseAddress: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var pickingClient by remember { mutableStateOf(false) }
-    var editingClient by remember { mutableStateOf<Client?>(null) }
-    var editingField by remember { mutableStateOf<String?>(null) }
-
-    BackHandler(enabled = pickingClient || editingClient != null) {
+    BackHandler(enabled = pickingClient) {
         pickingClient = false
-        editingClient = null
     }
 
     Column(modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.fillMaxWidth().height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            Surface(Modifier.weight(1f).fillMaxHeight(), color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(R.drawable.ic_person), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("Клиент", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Column(
+                        modifier = if (client != null) Modifier.fillMaxWidth().clickable { onEditClient(client) } else Modifier.fillMaxWidth(),
+                        verticalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(client?.fullName ?: "Клиент не выбран", style = MaterialTheme.typography.titleMedium)
+                        client?.let {
+                            if (it.phone.isNotBlank()) Text(it.phone, style = NumericText.medium)
+                            if (it.email.isNotBlank()) {
+                                Text(it.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                    }
+                    if (!pickingClient) {
+                        if (client == null) {
+                            TextButton({ pickingClient = true }) { Text("Выбрать клиента") }
+                        } else {
+                            TextButton({ pickingClient = true }) { Text("Сменить клиента") }
+                        }
+                    }
+                }
+            }
+            Surface(
+                onClick = onChooseAddress,
+                modifier = Modifier.weight(1f).fillMaxHeight(),
+                color = MaterialTheme.colorScheme.surface,
+                shape = MaterialTheme.shapes.medium,
+            ) {
+                Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Icon(painterResource(R.drawable.ic_address), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
+                        Text("Адрес", style = MaterialTheme.typography.titleLarge)
+                    }
+                    Text(order.address.ifBlank { "Адрес не указан" }, style = MaterialTheme.typography.titleMedium)
+                }
+            }
+        }
+
+        if (pickingClient) {
+            ClientSelectionPanel(
+                directory = directory,
+                selectedId = client?.id,
+                onClose = { pickingClient = false },
+                onCreate = { pickingClient = false; onEditClient(Client()) },
+                onPick = { id -> pickingClient = false; onClientSelected(id) },
+            )
+        }
+
         Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
             Column(Modifier.fillMaxWidth().padding(vertical = 6.dp)) {
-                Text("Данные заказа", Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.titleLarge)
+                Text(order.displayName, Modifier.padding(horizontal = 14.dp, vertical = 6.dp), style = MaterialTheme.typography.titleLarge)
 
-                // Адрес — текст на месте.
-                DataRow("Адрес", order.address, onClick = { editingField = "address" }) {
-                    if (order.address.isBlank()) Icon(painterResource(R.drawable.ic_chevron_right), null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                if (editingField == "address") {
-                    AddressEditor(order.address, { onOrderChange(order.copy(address = it)) }, { editingField = null })
+                Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    val area = measurements.areaM2
+                    Text(if (area != null && !measurements.allReady) "Площадь готовых потолков" else "Общая площадь", Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                    Text(area?.let { "${fmt(it)} м²" } ?: "—", style = NumericText.medium)
                 }
 
                 // Даты — календарь.
@@ -1174,53 +1247,14 @@ private fun DataPanel(
         }
 
         Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
-            Column(Modifier.fillMaxWidth().padding(14.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Icon(painterResource(R.drawable.ic_person), null, Modifier.size(20.dp), tint = MaterialTheme.colorScheme.primary)
-                    Text("Клиент", style = MaterialTheme.typography.titleLarge)
-                }
-                Text(client?.fullName ?: "Клиент не выбран", style = MaterialTheme.typography.titleMedium)
-                client?.let {
-                    if (it.phone.isNotBlank()) Text(it.phone, style = NumericText.medium)
-                    if (it.email.isNotBlank()) {
-                        Text(it.email, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                val draft = editingClient
-                when {
-                    pickingClient -> ClientSelectionPanel(
-                        directory = directory,
-                        selectedId = client?.id,
-                        onClose = { pickingClient = false },
-                        onCreate = { pickingClient = false; editingClient = Client() },
-                        onPick = { id -> pickingClient = false; onClientSelected(id) },
-                    )
-                    draft != null -> ClientEditorPanel(
-                        client = draft,
-                        directory = directory,
-                        isNew = client?.id != draft.id,
-                        onSave = { saved -> editingClient = null; onClientSaved(saved) },
-                        onCancel = { editingClient = null },
-                        onOpenOrders = if (client?.id == draft.id) ({ onOpenClientOrders(draft.id) }) else null,
-                    )
-                    client == null -> FilledTonalButton({ pickingClient = true }) { Text("Выбрать клиента") }
-                    else -> Column {
-                        FilledTonalButton({ editingClient = client }) { Text("Редактировать данные") }
-                        TextButton({ pickingClient = true }) { Text("Сменить клиента") }
-                    }
-                }
-            }
-        }
-
-        Surface(color = MaterialTheme.colorScheme.surface, shape = MaterialTheme.shapes.medium) {
             OutlinedTextField(
                 order.comment,
                 { onOrderChange(order.copy(comment = it.take(2000))) },
                 Modifier.fillMaxWidth().padding(14.dp),
                 label = { Text("Комментарий") },
                 placeholder = { Text("Замечания, трубы, карнизы…") },
-                minLines = 2,
-                maxLines = 8,
+                minLines = 5,
+                maxLines = 12, colors = aprioriTextFieldColors(),
             )
         }
         Spacer(Modifier.height(12.dp))
@@ -1228,19 +1262,61 @@ private fun DataPanel(
 }
 
 @Composable
-private fun AddressEditor(current: String, onSave: (String) -> Unit, onDone: () -> Unit) {
+private fun AddressEditor(
+    current: String,
+    client: Client?,
+    onSave: (String) -> Unit,
+    onAddAddress: (ClientAddress) -> Unit,
+    onDone: () -> Unit,
+) {
     var value by remember { mutableStateOf(current) }
-    Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 4.dp)) {
-        OutlinedTextField(
-            value,
-            { value = it.take(160) },
-            Modifier.fillMaxWidth(),
-            placeholder = { Text("Адрес объекта") },
-            singleLine = true,
-        )
+    val duplicateAddress = client != null && addressAlreadyExists(value, client.addresses)
+    Column(
+        Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        verticalArrangement = Arrangement.spacedBy(12.dp),
+    ) {
+        Text("Новый адрес", style = MaterialTheme.typography.titleMedium)
+        AddressField(value, { value = it.take(200) }, "Адрес")
         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            Button({ onSave(value.trim()); onDone() }) { Text("Готово") }
-            TextButton(onDone) { Text("Отмена") }
+            Button({ onSave(value.trim()); onDone() }, enabled = value.isNotBlank(), colors = aprioriButtonColors()) { Text("Использовать в заказе") }
+            if (client != null) {
+                OutlinedButton({
+                    onAddAddress(ClientAddress("", value.trim()))
+                    value = ""
+                }, enabled = value.isNotBlank() && !duplicateAddress) { Text("Добавить клиенту") }
+            }
+        }
+        if (duplicateAddress) {
+            Text("Такой адрес уже есть у клиента.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+        }
+        if (client == null) {
+            Text("Чтобы сохранить адрес клиенту, сначала выберите клиента в заказе.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        HorizontalDivider(Modifier.padding(vertical = 4.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            Text("Адреса клиента", style = MaterialTheme.typography.titleMedium)
+            if (!client?.addresses.isNullOrEmpty()) {
+                Text("(нажмите на строку, чтобы выбрать адрес)", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        when {
+            client == null -> Text("Клиент не выбран", style = MaterialTheme.typography.bodyMedium)
+            client.addresses.isEmpty() -> Text("У клиента пока нет адресов", style = MaterialTheme.typography.bodyMedium)
+            else -> {
+                Column(Modifier.fillMaxWidth()) {
+                    client.addresses.forEachIndexed { index, saved ->
+                        val color = if (index % 2 == 0) MaterialTheme.colorScheme.surface else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f)
+                        Row(
+                            Modifier.fillMaxWidth().background(color).clickable { onSave(saved.address); onDone() }
+                                .heightIn(min = 48.dp).padding(horizontal = 12.dp, vertical = 10.dp),
+                            horizontalArrangement = Arrangement.spacedBy(12.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Text(saved.address, Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        }
+                    }
+                }
+            }
         }
     }
 }
@@ -1376,7 +1452,7 @@ private fun PeriodFilterPanel(
             if (pickingStart == null) {
                 Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
                     TextButton({ onApply(null, null) }, enabled = from != null || to != null || start != null || end != null) { Text("Сбросить период") }
-                    Button({ onApply(start, end) }, enabled = !invalid) { Text("Применить") }
+                    Button({ onApply(start, end) }, enabled = !invalid, colors = aprioriButtonColors()) { Text("Применить") }
                 }
             }
         }
@@ -1412,7 +1488,7 @@ private fun ClientSelectionPanel(
                 label = { Text("Имя, ИНН или телефон", maxLines = 1, overflow = TextOverflow.Ellipsis) },
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }),
+                keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }), colors = aprioriTextFieldColors(),
             )
             if (onCreate != null) TextButton({ focus.clearFocus(); onCreate() }) { Text("Новый клиент") }
             LazyColumn(Modifier.fillMaxWidth().heightIn(max = maxListHeight)) {
@@ -1479,15 +1555,18 @@ private fun ClientEditorPanel(
     var contactPerson by remember(client.id) { mutableStateOf(client.contactPerson) }
     var phone by remember(client.id) { mutableStateOf(client.phone) }
     var email by remember(client.id) { mutableStateOf(client.email) }
+    var addresses by remember(client.id) { mutableStateOf(client.addresses) }
+    var clientTab by remember(client.id) { mutableIntStateOf(0) }
 
     fun edited() = client.copy(
         kind = kind, lastName = lastName.trim(), firstName = firstName.trim(), middleName = middleName.trim(),
         organizationName = organizationName.trim(), inn = inn.trim(), kpp = kpp.trim(),
         legalAddress = legalAddress.trim(), contactPerson = contactPerson.trim(),
-        phone = phone.trim(), email = email.trim(),
+        phone = phone.trim(), email = email.trim(), addresses = addresses.filter { it.address.isNotBlank() }.map { it.copy(address = it.address.trim()) },
     )
     val draft = edited()
-    val duplicate = directory.findDuplicate(draft)
+    val duplicate = findMatchingClient(directory, draft)
+    val duplicateAddresses = hasNewDuplicateAddresses(client.addresses, draft.addresses)
 
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -1499,23 +1578,40 @@ private fun ClientEditorPanel(
                 Text(if (isNew) "Новый клиент" else "Данные клиента", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
                 TextButton(onCancel) { Text("Отмена") }
             }
+            TabRow(selectedTabIndex = clientTab) {
+                Tab(selected = clientTab == 0, onClick = { clientTab = 0 }, text = { Text("Основная") })
+                Tab(selected = clientTab == 1, onClick = { clientTab = 1 }, text = { Text("Адреса") })
+            }
+            if (clientTab == 0) {
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(kind == ClientKind.Person, { kind = ClientKind.Person }, { Text(ClientKind.Person.label) })
                 FilterChip(kind == ClientKind.Organization, { kind = ClientKind.Organization }, { Text(ClientKind.Organization.label) })
             }
             if (kind == ClientKind.Person) {
-                OutlinedTextField(lastName, { lastName = it.take(60) }, label = { Text("Фамилия") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(firstName, { firstName = it.take(60) }, label = { Text("Имя") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(middleName, { middleName = it.take(60) }, label = { Text("Отчество") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(lastName, { lastName = it.take(60) }, label = { Text("Фамилия") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+                OutlinedTextField(firstName, { firstName = it.take(60) }, label = { Text("Имя") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+                OutlinedTextField(middleName, { middleName = it.take(60) }, label = { Text("Отчество") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
             } else {
-                OutlinedTextField(organizationName, { organizationName = it.take(120) }, label = { Text("Название организации") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(inn, { inn = it.take(12) }, label = { Text("ИНН") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(kpp, { kpp = it.take(9) }, label = { Text("КПП") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(legalAddress, { legalAddress = it.take(200) }, label = { Text("Юридический адрес") }, modifier = Modifier.fillMaxWidth())
-                OutlinedTextField(contactPerson, { contactPerson = it.take(80) }, label = { Text("Контактное лицо") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+                OutlinedTextField(organizationName, { organizationName = it.take(120) }, label = { Text("Название организации") }, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+                OutlinedTextField(inn, { inn = it.take(12) }, label = { Text("ИНН") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+                OutlinedTextField(kpp, { kpp = it.take(9) }, label = { Text("КПП") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+                AddressField(legalAddress, { legalAddress = it.take(200) }, "Юридический адрес")
+                OutlinedTextField(contactPerson, { contactPerson = it.take(80) }, label = { Text("Контактное лицо") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
             }
-            OutlinedTextField(phone, { phone = it.take(40) }, label = { Text("Телефон") }, singleLine = true, modifier = Modifier.fillMaxWidth())
-            OutlinedTextField(email, { email = it.take(80) }, label = { Text("Почта") }, singleLine = true, modifier = Modifier.fillMaxWidth())
+            OutlinedTextField(phone, { phone = it.take(40) }, label = { Text("Телефон") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+            OutlinedTextField(email, { email = it.take(80) }, label = { Text("Почта") }, singleLine = true, modifier = Modifier.fillMaxWidth(), colors = aprioriTextFieldColors())
+
+            } else {
+                addresses.forEachIndexed { index, item ->
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.Top) {
+                        AddressField(item.address, { value -> addresses = addresses.toMutableList().also { it[index] = item.copy(address = value.take(200)) } }, "Адрес", Modifier.weight(1f))
+                        IconButton({ addresses = addresses.filterIndexed { i, _ -> i != index } }) {
+                            Text("×", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "Удалить адрес" })
+                        }
+                    }
+                }
+                TextButton({ addresses = addresses + ClientAddress("", "") }) { Text("+ Добавить адрес") }
+            }
 
             if (duplicate != null) {
                 Surface(
@@ -1524,7 +1620,7 @@ private fun ClientEditorPanel(
                     shape = MaterialTheme.shapes.small,
                 ) {
                     Text(
-                        "Такой клиент уже есть: ${duplicate.fullName}. Сохранение заблокировано.",
+                        "Возможно, клиент уже есть: ${duplicate.fullName}. Совпадают имя, телефон, почта или реквизиты. Сохранение заблокировано.",
                         Modifier.padding(10.dp),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onErrorContainer,
@@ -1532,8 +1628,12 @@ private fun ClientEditorPanel(
                 }
             }
 
+            if (duplicateAddresses) {
+                Text("Адреса клиента повторяются. Удалите или измените повторяющийся адрес.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+            }
+
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Button({ onSave(draft) }, enabled = draft.isComplete && duplicate == null) { Text("Сохранить") }
+                Button({ onSave(draft) }, enabled = draft.isComplete && duplicate == null && !duplicateAddresses, colors = aprioriButtonColors()) { Text("Сохранить") }
                 Spacer(Modifier.weight(1f))
                 if (onOpenOrders != null) {
                     TextButton(onOpenOrders) { Text("Заказы клиента →") }
@@ -1554,6 +1654,7 @@ internal fun CeilingThumbnail(ceiling: DrawingDocument, measured: DrawingMeasure
     val line = MaterialTheme.colorScheme.primary
     val hole = MaterialTheme.colorScheme.onSurfaceVariant
     val background = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.35f)
+    val cutoutBackground = MaterialTheme.colorScheme.surface
     Canvas(modifier) {
         drawRect(background)
         if (base == null || baseVertices.size < 3) return@Canvas
@@ -1578,7 +1679,7 @@ internal fun CeilingThumbnail(ceiling: DrawingDocument, measured: DrawingMeasure
         cutoutVertices.forEach { points ->
             if (points.size >= 3) {
                 val holePath = pathOf(points, true)
-                drawPath(holePath, color = Color.White)
+                drawPath(holePath, color = cutoutBackground)
                 drawPath(holePath, color = hole, style = Stroke(width = 1.5f))
             }
         }
@@ -1599,13 +1700,13 @@ private fun AddCeilingDialog(close: () -> Unit, create: (String) -> Unit) {
         title = { Text("Новый потолок") },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState())) {
-                OutlinedTextField(title, { title = it.take(80) }, label = { Text("Название") }, singleLine = true)
+                OutlinedTextField(title, { title = it.take(80) }, label = { Text("Название") }, singleLine = true, colors = aprioriTextFieldColors())
                 Spacer(Modifier.height(8.dp))
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     FilterChip(!commercial, { commercial = false }, { Text("Частное") })
                     FilterChip(commercial, { commercial = true }, { Text("Коммерческое") })
                 }
-                OutlinedTextField(query, { query = it.take(40) }, label = { Text("Поиск названия") }, singleLine = true)
+                OutlinedTextField(query, { query = it.take(40) }, label = { Text("Поиск названия") }, singleLine = true, colors = aprioriTextFieldColors())
                 if (names.isEmpty()) {
                     Text("Нет подходящего названия", style = MaterialTheme.typography.bodySmall)
                 } else {
@@ -1621,7 +1722,7 @@ private fun AddCeilingDialog(close: () -> Unit, create: (String) -> Unit) {
             }
         },
         dismissButton = { TextButton(close) { Text("Отмена") } },
-        confirmButton = { Button({ create(title.trim()) }) { Text("Добавить") } },
+        confirmButton = { Button({ create(title.trim()) }, colors = aprioriButtonColors()) { Text("Добавить") } },
     )
 }
 
@@ -1631,8 +1732,8 @@ private fun TextEntryDialog(title: String, label: String, close: () -> Unit, ini
     AlertDialog(
         onDismissRequest = close,
         title = { Text(title) },
-        text = { OutlinedTextField(value, { value = it.take(80) }, label = { Text(label) }, singleLine = true) },
+        text = { OutlinedTextField(value, { value = it.take(80) }, label = { Text(label) }, singleLine = true, colors = aprioriTextFieldColors()) },
         dismissButton = { TextButton(close) { Text("Отмена") } },
-        confirmButton = { Button({ save(value.trim()) }, enabled = value.isNotBlank()) { Text("Сохранить") } },
+        confirmButton = { Button({ save(value.trim()) }, enabled = value.isNotBlank(), colors = aprioriButtonColors()) { Text("Сохранить") } },
     )
 }

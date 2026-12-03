@@ -307,7 +307,7 @@ fun DrawingObjectEditorDialog(
                             onCopies(draft.wallSeries(wall, seriesCount, wallStep, seriesAngle))
                         } else if (seriesStep != null) onCopies(draft.offsetCopies(seriesCount, seriesStep, seriesAngle))
                     }
-                }) { Text("Создать серию") }
+                }, colors = aprioriButtonColors()) { Text("Создать серию") }
             } else {
                 Button(enabled = draft != null, onClick = {
                     if (draft != null) {
@@ -317,7 +317,7 @@ fun DrawingObjectEditorDialog(
                             })
                         } else onSave(draft)
                     }
-                }) { Text("Готово") }
+                }, colors = aprioriButtonColors()) { Text("Готово") }
             }
         },
         dismissButton = {
@@ -352,7 +352,7 @@ private fun ObjectNumberField(
     signed: Boolean = false
 ) {
     OutlinedTextField(value, change, modifier = modifier, label = { Text(label) }, singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = if (signed) KeyboardType.Text else keyboard), isError = error)
+        keyboardOptions = KeyboardOptions(keyboardType = if (signed) KeyboardType.Text else keyboard), isError = error, colors = aprioriTextFieldColors())
 }
 
 private fun String.objectNumber(): Double? = trim().replace(',', '.').toDoubleOrNull()?.takeIf { it.isFinite() }

@@ -1,9 +1,16 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
     // Room (SQLite) generates its data-access code through kapt.
     id("org.jetbrains.kotlin.kapt")
 }
+
+val releaseVersion = Properties().apply {
+    rootProject.file("version.properties").inputStream().use(::load)
+}
+val releaseKeystore = providers.environmentVariable("ANDROID_KEYSTORE_PATH").orNull
 
 android {
     namespace = "ru.potolki.draw"
@@ -13,12 +20,24 @@ android {
         applicationId = "ru.potolki.draw"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2.0"
+        versionCode = releaseVersion.getProperty("versionCode").toInt()
+        versionName = releaseVersion.getProperty("versionName")
+    }
+
+    signingConfigs {
+        if (releaseKeystore != null) {
+            create("distribution") {
+                storeFile = file(releaseKeystore)
+                storePassword = providers.environmentVariable("ANDROID_KEYSTORE_PASSWORD").get()
+                keyAlias = providers.environmentVariable("ANDROID_KEY_ALIAS").get()
+                keyPassword = providers.environmentVariable("ANDROID_KEY_PASSWORD").get()
+            }
+        }
     }
 
     buildTypes {
         release {
+            signingConfig = signingConfigs.findByName("distribution")
             isMinifyEnabled = false
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
         }

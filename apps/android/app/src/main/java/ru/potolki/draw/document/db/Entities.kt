@@ -1,5 +1,6 @@
 package ru.potolki.draw.document.db
 
+import androidx.room.ColumnInfo
 import androidx.room.Entity
 import androidx.room.Index
 import androidx.room.PrimaryKey
@@ -25,9 +26,10 @@ internal data class ClientEntity(
     val contactPerson: String,
     val phone: String,
     val email: String,
+    @androidx.room.ColumnInfo(defaultValue = "'[]'") val addresses: String,
 )
 
-@Entity(tableName = "orders", indices = [Index("clientId"), Index("date"), Index("number")])
+@Entity(tableName = "orders", indices = [Index("clientId"), Index("date"), Index("number"), Index("numberDeviceCode", "number")])
 internal data class OrderEntity(
     @PrimaryKey val id: String,
     val number: Int,
@@ -40,6 +42,9 @@ internal data class OrderEntity(
     val installDate: String,
     val activeCeilingId: String,
     val archived: Boolean = false,
+    @ColumnInfo(defaultValue = "''") val numberDeviceCode: String = "",
+    @ColumnInfo(defaultValue = "''") val numberPrefix: String = "",
+    @ColumnInfo(defaultValue = "''") val numberDisplay: String = "",
 )
 
 @Entity(tableName = "ceilings", indices = [Index("orderId")])
