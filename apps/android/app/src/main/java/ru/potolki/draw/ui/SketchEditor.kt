@@ -682,14 +682,22 @@ private fun CeilingSketchEditor(
                     }
                 }
                 Surface(
-                    modifier = Modifier.align(Alignment.BottomEnd).padding(8.dp),
+                    modifier = Modifier.align(Alignment.BottomCenter).fillMaxWidth().padding(8.dp),
                     shape = RoundedCornerShape(12.dp),
                     color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                     tonalElevation = 2.dp,
                 ) {
-                    Column(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                        Text("Площадь: ${measurements.areaLabel ?: "—"}", style = MaterialTheme.typography.bodySmall)
-                        Text("Периметр: ${measurements.perimeterLabel ?: "—"}", style = MaterialTheme.typography.bodySmall)
+                    val openings = doc.contours.count { it.isCutout } + doc.objects.count {
+                        it.kind == DrawingObjectKind.CHANDELIER || it.kind == DrawingObjectKind.SPOTLIGHT
+                    }
+                    Row(
+                        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 8.dp),
+                        horizontalArrangement = Arrangement.spacedBy(24.dp),
+                    ) {
+                        Text("Площадь: ${measurements.areaLabel ?: "—"}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Text("Углы: $cornerCount", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Text("Периметр: ${measurements.perimeterLabel ?: "—"}", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
+                        Text("Вырезы: $openings", style = MaterialTheme.typography.bodyLarge, maxLines = 1)
                     }
                 }
             }
@@ -841,64 +849,6 @@ private fun CeilingSketchEditor(
                                 }
                             }
                         }
-                        }
-                        val canSuggest = message == null && place == Placement.None && guide == null && !cutOpen &&
-                            activeMeasure == null && suggestion != null
-                        val showStatus = status != null && !canSuggest &&
-                            (activeMeasure == null || conflict || solved?.problem != null || message != null)
-                        val showSummary = exportReady && !panelOpen && place == Placement.None && guide == null
-                        if (showStatus || showSummary) {
-                            Row(
-                                Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 8.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Column(Modifier.weight(1f).padding(vertical = 6.dp, horizontal = 4.dp)) {
-                                    when {
-                                        showSummary -> {
-                                            Text(measurements.areaLabel.orEmpty(), style = NumericText.large)
-                                            val readyLabel = if (cutReady) "Раскрой рассчитан · " else ""
-                                            Text(
-                                                "$readyLabel${fmt(measurements.perimeterCm / 100)} м · $cornerCount ${pluralForm(cornerCount, "угол", "угла", "углов")}",
-                                                style = MaterialTheme.typography.bodySmall,
-                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            )
-                                        }
-                                        else -> Text(
-                                            status.orEmpty(),
-                                            style = MaterialTheme.typography.bodyMedium,
-                                            color = when {
-                                                conflict -> MaterialTheme.colorScheme.error
-                                                solved?.problem != null || solved?.selfIntersecting == true ||
-                                                    !measurements.cutoutsValid -> PotolkiTheme.canvas.focus
-                                                else -> MaterialTheme.colorScheme.onSurface
-                                            },
-                                        )
-                                    }
-                                }
-                                when {
-                                    place != Placement.None -> TextButton({
-                                        place = Placement.None
-                                        pendingCopy = null
-                                        pendingCutout = null
-                                        message = null
-                                    }) { Text("Отмена") }
-                                    !closed && count >= 3 -> TextButton({ closeContour() }) { Text("Замкнуть контур") }
-                                    conflict && measurementIssue != null && guide == null && !cutOpen && activeMeasure != measurementIssue.target -> TextButton({
-                                        showInitial = false
-                                        vertex = null
-                                        edge = null
-                                        selection = measurementIssue.target
-                                        message = null
-                                    }) { Text("Перемерить") }
-                                    showSummary -> TextButton({ onTool(ToolKey.Pdf) }) { Text("Сохранить PDF") }
-                                }
-                            }
-                        }
-                        if (showSummary && showStatus) {
-                            Text(
-                                status.orEmpty(), Modifier.padding(start = 8.dp, bottom = 8.dp),
-                                style = MaterialTheme.typography.bodySmall,
-                            )
                         }
                     }
                 }

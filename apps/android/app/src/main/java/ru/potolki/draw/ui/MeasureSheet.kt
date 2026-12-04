@@ -1,7 +1,6 @@
 package ru.potolki.draw.ui
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -9,7 +8,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
-import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -137,18 +135,18 @@ internal fun MeasureSheet(
 
                 if (angular) {
                     Spacer(Modifier.height(6.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(45.0, 90.0, 135.0, 270.0).forEach { angle ->
-                            OutlinedButton({
-                                confirmation = null
-                                keypad = keypad.preset(angle)
-                                onSet(angle)
-                            }) { Text("${angle.toInt()}°") }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(listOf(30.0, 45.0, 60.0), listOf(90.0, 120.0, 135.0)).forEach { angles ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                angles.forEach { angle ->
+                                    OutlinedButton(
+                                        onClick = { confirmation = null; keypad = keypad.preset(angle); onSet(angle) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp),
+                                    ) { Text("${angle.toInt()}°") }
+                                }
+                            }
                         }
-                        OutlinedButton({
-                            if (measured != null) confirmation = MeasureConfirmation.Reset
-                            else keypad = keypad.clear()
-                        }) { Text("Угол неизвестен") }
                     }
                 }
 
