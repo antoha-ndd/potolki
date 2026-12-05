@@ -99,59 +99,71 @@ internal fun MaterialCatalogContent(
     }
 
     BoxWithConstraints(modifier.fillMaxWidth()) {
-        val compactEditor = editing != null && maxWidth < 400.dp
-        val showCategoryLabels = !categoriesCollapsed && !compactEditor
-        val navigationWidth = if (showCategoryLabels) (maxWidth * 0.4f).coerceIn(158.dp, 200.dp) else 56.dp
+        val compact = maxWidth < 600.dp
+        var phoneCategoriesExpanded by rememberSaveable { mutableStateOf(false) }
+        val compactEditor = editing != null && compact
+        val showCategoryLabels = !compactEditor && if (compact) phoneCategoriesExpanded else !categoriesCollapsed
+        val navigationWidth = if (showCategoryLabels) (maxWidth * 0.4f).coerceIn(140.dp, 200.dp) else 56.dp
         Row(Modifier.fillMaxSize()) {
-            Column(Modifier.width(navigationWidth).fillMaxHeight().padding(horizontal = 4.dp)) {
-                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                    if (showCategoryLabels) {
-                        Text("Категории", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleSmall)
+            if (!compactEditor) {
+                Column(Modifier.width(navigationWidth).fillMaxHeight().padding(horizontal = 4.dp)) {
+                    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        if (showCategoryLabels) {
+                            Text("Категории", Modifier.weight(1f).padding(start = 8.dp), style = MaterialTheme.typography.titleSmall)
+                        }
+                        IconButton(onClick = {
+                            if (compact) phoneCategoriesExpanded = !showCategoryLabels else categoriesCollapsed = !categoriesCollapsed
+                        }) {
+                            Icon(
+                                painterResource(R.drawable.ic_chevron_right),
+                                contentDescription = if (showCategoryLabels) "Свернуть категории" else "Развернуть категории",
+                                modifier = Modifier.rotate(if (showCategoryLabels) 180f else 0f),
+                            )
+                        }
                     }
-                    IconButton(onClick = { categoriesCollapsed = !categoriesCollapsed }, enabled = !compactEditor) {
-                        Icon(
-                            painterResource(R.drawable.ic_chevron_right),
-                            contentDescription = if (showCategoryLabels) "Свернуть категории" else "Развернуть категории",
-                            modifier = Modifier.rotate(if (showCategoryLabels) 180f else 0f),
-                        )
-                    }
-                }
-                Column(
-                    Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
-                    verticalArrangement = Arrangement.spacedBy(2.dp),
-                ) {
-                    catalogCategories.forEach { (key, title) ->
-                        val isCurrent = category == key
-                        FilledTonalButton(
-                            onClick = { category = key; query = ""; failure = false; focus.clearFocus() },
-                            modifier = Modifier.fillMaxWidth().height(48.dp).semantics { selected = isCurrent },
-                            enabled = editing == null || isCurrent,
-                            shape = RoundedCornerShape(10.dp),
-                            colors = ButtonDefaults.filledTonalButtonColors(
-                                containerColor = if (isCurrent) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
-                                contentColor = if (isCurrent) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
-                            ),
-                            contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
-                        ) {
-                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
-                                Icon(
-                                    painterResource(catalogCategoryIcons.getValue(key)),
-                                    contentDescription = title.takeUnless { showCategoryLabels },
-                                    modifier = Modifier.size(24.dp),
-                                )
-                                if (showCategoryLabels) {
-                                    Spacer(Modifier.width(4.dp))
-                                    Text(
-                                        title, modifier = Modifier.weight(1f), textAlign = TextAlign.Center,
-                                        style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                    Column(
+                        Modifier.fillMaxWidth().weight(1f).verticalScroll(rememberScrollState()),
+                        verticalArrangement = Arrangement.spacedBy(2.dp),
+                    ) {
+                        catalogCategories.forEach { (key, title) ->
+                            val isCurrent = category == key
+                            FilledTonalButton(
+                                onClick = {
+                                    category = key
+                                    query = ""
+                                    failure = false
+                                    phoneCategoriesExpanded = false
+                                    focus.clearFocus()
+                                },
+                                modifier = Modifier.fillMaxWidth().height(48.dp).semantics { selected = isCurrent },
+                                enabled = editing == null || isCurrent,
+                                shape = RoundedCornerShape(10.dp),
+                                colors = ButtonDefaults.filledTonalButtonColors(
+                                    containerColor = if (isCurrent) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface,
+                                    contentColor = if (isCurrent) MaterialTheme.colorScheme.onSecondaryContainer else MaterialTheme.colorScheme.onSurface,
+                                ),
+                                contentPadding = PaddingValues(horizontal = 6.dp, vertical = 2.dp),
+                            ) {
+                                Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Center, verticalAlignment = Alignment.CenterVertically) {
+                                    Icon(
+                                        painterResource(catalogCategoryIcons.getValue(key)),
+                                        contentDescription = title.takeUnless { showCategoryLabels },
+                                        modifier = Modifier.size(24.dp),
                                     )
+                                    if (showCategoryLabels) {
+                                        Spacer(Modifier.width(4.dp))
+                                        Text(
+                                            title, modifier = Modifier.weight(1f), textAlign = TextAlign.Center,
+                                            style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                                        )
+                                    }
                                 }
                             }
                         }
                     }
                 }
+                VerticalDivider(Modifier.fillMaxHeight())
             }
-            VerticalDivider(Modifier.fillMaxHeight())
             Column(Modifier.weight(1f).fillMaxHeight().padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 val editId = editing
                 if (failure) Text("Справочник не удалось сохранить", color = MaterialTheme.colorScheme.error)
@@ -184,55 +196,60 @@ internal fun MaterialCatalogContent(
                     }
                 } else {
                     Column(
-                        Modifier.fillMaxSize().verticalScroll(rememberScrollState()),
+                        Modifier.fillMaxSize(),
                         verticalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
                         Text(catalogCategories.first { it.first == category }.second, style = MaterialTheme.typography.titleMedium)
                         BoxWithConstraints(Modifier.fillMaxWidth()) {
-                            val compact = maxWidth < 440.dp
+                            val narrowSearch = maxWidth < 440.dp
                             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                                 OutlinedTextField(
                                     query, { query = it.take(80) }, modifier = Modifier.weight(1f),
-                                    label = { Text(if (compact) "Поиск" else "Поиск по названию или артикулу") },
+                                    label = { Text(if (narrowSearch) "Поиск" else "Поиск по названию или артикулу") },
                                     singleLine = true, colors = aprioriTextFieldColors(),
                                 )
                                 Button(
                                     onClick = { editing = "" },
                                     colors = aprioriButtonColors(),
-                                    contentPadding = if (compact) PaddingValues(horizontal = 8.dp) else ButtonDefaults.ContentPadding,
+                                    contentPadding = if (narrowSearch) PaddingValues(horizontal = 8.dp) else ButtonDefaults.ContentPadding,
                                 ) { Text("Добавить", maxLines = 1) }
                             }
                         }
-                        val items = catalog.items.filter {
-                            it.category == category && (it.name.contains(query.trim(), ignoreCase = true) || it.article.contains(query.trim(), ignoreCase = true))
-                        }.sortedBy { it.name }
-                        if (profiles) {
-                            if (catalog.profiles.isEmpty() && items.isEmpty()) Text("Профилей пока нет")
-                            catalog.profiles.filter { it.name.contains(query.trim(), ignoreCase = true) }.sortedBy { it.name }.forEach { profile ->
-                                CatalogRow(profile.name, "Мин. опуск ${fmt(profile.minimumDropCm)} см", catalog.details[profile.id].orEmpty()) { editing = profile.id }
-                            }
-                        } else if (category == "fabrics") {
-                            if (catalog.fabrics.isEmpty() && items.isEmpty()) Text("Полотен пока нет")
-                            catalog.fabrics.filter { it.label.contains(query.trim(), ignoreCase = true) }.sortedBy { it.label }.forEach { fabric ->
-                                CatalogRow(
-                                    fabric.label,
-                                    "В растяжке ${fmt(fabric.stretchedWidthCm)} см · усадка ${fmt(fabric.shrinkAlongPercent)} / ${fmt(fabric.shrinkAcrossPercent)} %",
-                                    catalog.details[fabric.id].orEmpty(),
-                                ) {
-                                    editing = fabric.id
+                        Column(
+                            Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()),
+                            verticalArrangement = Arrangement.spacedBy(8.dp),
+                        ) {
+                            val items = catalog.items.filter {
+                                it.category == category && (it.name.contains(query.trim(), ignoreCase = true) || it.article.contains(query.trim(), ignoreCase = true))
+                            }.sortedBy { it.name }
+                            if (profiles) {
+                                if (catalog.profiles.isEmpty() && items.isEmpty()) Text("Профилей пока нет")
+                                catalog.profiles.filter { it.name.contains(query.trim(), ignoreCase = true) }.sortedBy { it.name }.forEach { profile ->
+                                    CatalogRow(profile.name, "Мин. опуск ${fmt(profile.minimumDropCm)} см", catalog.details[profile.id].orEmpty()) { editing = profile.id }
                                 }
+                            } else if (category == "fabrics") {
+                                if (catalog.fabrics.isEmpty() && items.isEmpty()) Text("Полотен пока нет")
+                                catalog.fabrics.filter { it.label.contains(query.trim(), ignoreCase = true) }.sortedBy { it.label }.forEach { fabric ->
+                                    CatalogRow(
+                                        fabric.label,
+                                        "В растяжке ${fmt(fabric.stretchedWidthCm)} см · усадка ${fmt(fabric.shrinkAlongPercent)} / ${fmt(fabric.shrinkAcrossPercent)} %",
+                                        catalog.details[fabric.id].orEmpty(),
+                                    ) {
+                                        editing = fabric.id
+                                    }
+                                }
+                            } else if (items.isEmpty()) {
+                                Text("Материалов пока нет")
                             }
-                        } else if (items.isEmpty()) {
-                            Text("Материалов пока нет")
-                        }
-                        items.forEach { item ->
-                            val details = catalog.details[item.id].orEmpty()
-                            if (profiles || category == "fabrics") {
-                                val title = listOf(item.article, item.name).filter { it.isNotBlank() }.joinToString(" · ")
-                                CatalogRow(title, "Заполните параметры для расчёта", details) { editing = item.id }
-                            } else {
-                                val description = listOf(item.article, item.unit, item.description).filter { it.isNotBlank() }.joinToString(" · ")
-                                CatalogRow(item.name, description, details) { editing = item.id }
+                            items.forEach { item ->
+                                val details = catalog.details[item.id].orEmpty()
+                                if (profiles || category == "fabrics") {
+                                    val title = listOf(item.article, item.name).filter { it.isNotBlank() }.joinToString(" · ")
+                                    CatalogRow(title, "Заполните параметры для расчёта", details) { editing = item.id }
+                                } else {
+                                    val description = listOf(item.article, item.unit, item.description).filter { it.isNotBlank() }.joinToString(" · ")
+                                    CatalogRow(item.name, description, details) { editing = item.id }
+                                }
                             }
                         }
                     }

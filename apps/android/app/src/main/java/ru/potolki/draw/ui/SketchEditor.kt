@@ -21,6 +21,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.LayoutCoordinates
@@ -139,7 +140,10 @@ private fun CeilingSketchEditor(
     var objectsVisible by remember { mutableStateOf(true) }
     var dimensionsVisible by remember { mutableStateOf(true) }
     var fit by remember { mutableIntStateOf(0) }
-    var showToolLabels by rememberSaveable { mutableStateOf(true) }
+    val configuration = LocalConfiguration.current
+    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    val isTablet = configuration.smallestScreenWidthDp >= 600
+    var showToolLabels by rememberSaveable { mutableStateOf(isTablet) }
     var zoomRequest by remember { mutableStateOf<Pair<Int, Float>?>(null) }
     var message by remember { mutableStateOf<String?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
@@ -429,9 +433,6 @@ private fun CeilingSketchEditor(
     }
     val guide = guided
 
-    val configuration = LocalConfiguration.current
-    val landscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
-    val isTablet = configuration.smallestScreenWidthDp >= 600
     val drawerScope = rememberCoroutineScope()
     val activeMeasure = selection?.takeIf { it.index in points.indices }
     val selectedCornerForDiagonal = diagonalCreationStart(
@@ -477,7 +478,7 @@ private fun CeilingSketchEditor(
         ToolItem(ToolKey.Object, "Объекты", R.drawable.ic_object, enabled = canEdit),
         ToolItem(ToolKey.Cut, "Раскрой", R.drawable.ic_tag, enabled = canEdit, selected = cutOpen),
         ToolItem(ToolKey.More, "Ещё", R.drawable.ic_more),
-    )
+    ).filter { isTablet || it.key !in listOf(ToolKey.Forms, ToolKey.Cut) }
 
     fun onTool(key: String) {
         if (key != ToolKey.Materials) materialsOpen = false
@@ -692,7 +693,7 @@ private fun CeilingSketchEditor(
                         color = MaterialTheme.colorScheme.surface.copy(alpha = 0.94f),
                         tonalElevation = 2.dp,
                     ) {
-                        Column {
+                        val zoomControls: @Composable () -> Unit = {
                             IconButton({ cancelDiagonal(); zoomRequest = ((zoomRequest?.first ?: 0) + 1) to 1.25f }) {
                                 Text("+", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "Увеличить масштаб" })
                             }
@@ -720,6 +721,7 @@ private fun CeilingSketchEditor(
                                 }
                             }
                         }
+                        if (!isTablet && panelOpen) Row { zoomControls() } else Column { zoomControls() }
                     }
                 }
                 Surface(
@@ -921,6 +923,18 @@ private fun CeilingSketchEditor(
                                         if (dirty) Button({ save() }, colors = ButtonDefaults.buttonColors(containerColor = PotolkiTheme.app.onBrand, contentColor = PotolkiTheme.app.brand)) { Text("Сохранить") }
                                     }
                                 }
+                            } else if (!isTablet) {
+                                Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                                    if (!landscape) IconButton({ goBack() }) {
+                                        Icon(painterResource(R.drawable.ic_chevron_right), "Вернуться в заказ", Modifier.rotate(180f))
+                                    }
+                                    titleButton(Modifier.weight(1f))
+                                    if (dirty) Button(
+                                        onClick = { save() },
+                                        contentPadding = PaddingValues(horizontal = 12.dp),
+                                        colors = ButtonDefaults.buttonColors(containerColor = PotolkiTheme.app.onBrand, contentColor = PotolkiTheme.app.brand),
+                                    ) { Text("Сохранить") }
+                                }
                             } else {
                                 Column(Modifier.fillMaxWidth()) {
                                     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
@@ -935,7 +949,7 @@ private fun CeilingSketchEditor(
                     }
                 }
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
-                    if (isTablet && maxWidth >= 640.dp && panelOpen) {
+                    if (panelOpen && (isTablet && maxWidth >= 640.dp || landscape && maxWidth >= 560.dp)) {
                         val availablePanelHeight = maxHeight
                         val panelWidth = if (cutOpen || materialsOpen) (maxWidth * .36f).coerceIn(300.dp, 380.dp)
                             else (maxWidth * .28f).coerceIn(260.dp, 300.dp)
@@ -948,7 +962,8 @@ private fun CeilingSketchEditor(
                             }
                         }
                     } else {
-                        val maxPanelHeight = maxHeight * 0.60f
+                        val maxPanelHeight = if (isTablet) maxHeight * 0.60f
+                            else maxOf(maxHeight * 0.60f, (maxHeight - 170.dp).coerceAtMost(maxHeight * 0.78f))
                         Column(Modifier.fillMaxSize()) {
                             canvasContent(Modifier.weight(1f).fillMaxWidth())
                             if (panelOpen) {
@@ -985,6 +1000,10 @@ private fun CeilingSketchEditor(
             text = {
                 Column(Modifier.verticalScroll(rememberScrollState())) {
                     if (!landscape) {
+                        if (!isTablet) {
+                            MoreAction("Формы", closed && canEdit) { moreOpen = false; onTool(ToolKey.Forms) }
+                            MoreAction("Раскрой", canEdit) { moreOpen = false; onTool(ToolKey.Cut) }
+                        }
                         MoreAction("Шов", closed && canEdit) { onMore("seam") }
                         MoreAction("Подсказка", canEdit) { onMore("note") }
                     }

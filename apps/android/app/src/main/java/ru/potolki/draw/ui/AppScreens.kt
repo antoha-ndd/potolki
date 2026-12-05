@@ -136,11 +136,10 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
     }
     fun toggleMenu() { menuExpanded = !menuExpanded }
 
-    Row(Modifier.fillMaxSize()) {
-        if (showMainMenu(route)) {
-            AppDrawer(current = route, expanded = menuExpanded, onToggle = ::toggleMenu, onNavigate = ::navigate)
-        }
-        BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
+    val compact = LocalConfiguration.current.smallestScreenWidthDp < 600
+    val keyboardVisible = WindowInsets.ime.getBottom(LocalDensity.current) > 0
+    val screen: @Composable (Modifier) -> Unit = { modifier ->
+        BoxWithConstraints(modifier.fillMaxSize()) {
             val availableWidth = maxWidth
     when (val current = route) {
         is Route.Orders, is Route.Clients, is Route.Materials, is Route.Exchange, is Route.Settings -> {
@@ -247,6 +246,38 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
             }
         }
     }
+        }
+    }
+    if (compact) {
+        Column(Modifier.fillMaxSize().navigationBarsPadding()) {
+            screen(Modifier.weight(1f))
+            if (showMainMenu(route) && !keyboardVisible) CompactMainMenu(route, ::navigate)
+        }
+    } else Row(Modifier.fillMaxSize()) {
+        if (showMainMenu(route)) {
+            AppDrawer(current = route, expanded = menuExpanded, onToggle = ::toggleMenu, onNavigate = ::navigate)
+        }
+        screen(Modifier.weight(1f))
+    }
+}
+
+@Composable
+private fun CompactMainMenu(current: Route, onNavigate: (Route) -> Unit) {
+    NavigationBar(containerColor = PotolkiTheme.drawingPanels.toolbar, windowInsets = WindowInsets(0, 0, 0, 0)) {
+        val entries = listOf(
+            Triple("Заказы", R.drawable.ic_orders, Route.Orders()),
+            Triple("Клиенты", R.drawable.ic_person, Route.Clients),
+            Triple("Материалы", R.drawable.ic_tag, Route.Materials),
+            Triple("Обмен", R.drawable.ic_sync, Route.Exchange),
+            Triple("Настройки", R.drawable.ic_settings, Route.Settings),
+        )
+        entries.forEach { (label, icon, route) ->
+            NavigationBarItem(
+                selected = current == route || route is Route.Orders && (current is Route.Orders || current is Route.OrderRoute),
+                onClick = { onNavigate(route) },
+                icon = { Icon(painterResource(icon), contentDescription = label) },
+                label = { Text(label, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            )
         }
     }
 }
@@ -432,6 +463,7 @@ private fun PlaceholderScreen(title: String, description: String) {
 
 /** The order list: a dense table, always-visible search, filter chips and one big action (spec §4.1). */
 @Composable
+@OptIn(ExperimentalLayoutApi::class)
 private fun OrdersScreen(
     project: Project,
     warning: String?,
@@ -512,6 +544,8 @@ private fun OrdersScreen(
         }
     }
     val configuration = LocalConfiguration.current
+    val compact = configuration.smallestScreenWidthDp < 600 && availableWidth < 600.dp
+    var filtersExpanded by rememberSaveable { mutableStateOf(false) }
     val wide = availableWidth.value >= ORDER_TABLE_MIN_WIDTH_DP * configuration.fontScale.coerceAtLeast(1f)
     val filterClient = project.clients.find(query.clientId)
     val statusOptions = remember(project.orders) { (OrderStatus.values + OrderQuery().availableStatuses(project.orders)).distinct() }
@@ -543,7 +577,7 @@ private fun OrdersScreen(
                     Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(start = 4.dp, end = 16.dp, top = 8.dp, bottom = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
-                    Text("Заказы", style = MaterialTheme.typography.headlineLarge, color = PotolkiTheme.app.onBrand)
+                    Text("Заказы", style = if (compact) MaterialTheme.typography.titleLarge else MaterialTheme.typography.headlineLarge, color = PotolkiTheme.app.onBrand)
                     Spacer(Modifier.weight(1f))
                     if (wide) search(Modifier.width(360.dp))
                     if (canRestore) Box {
@@ -559,11 +593,17 @@ private fun OrdersScreen(
                     }
                 }
                 if (!wide) search(Modifier.fillMaxWidth().padding(horizontal = 16.dp))
-                Row(
-                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
+                val archiveButton: @Composable () -> Unit = {
+                    OutlinedButton(
+                        onClick = { query = query.copy(archived = !query.archived) },
+                        colors = filterFieldColors(query.archived, false),
+                    ) {
+                        Icon(painterResource(R.drawable.ic_archive), contentDescription = null, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(6.dp))
+                        Text("Архив", maxLines = 1)
+                    }
+                }
+                val filterButtons: @Composable () -> Unit = {
                     val period = listOfNotNull(
                         query.dateFrom?.let { "с ${isoToShort(it)}" },
                         query.dateTo?.let { "по ${isoToShort(it)}" },
@@ -576,14 +616,7 @@ private fun OrdersScreen(
                         Spacer(Modifier.width(6.dp))
                         Text(if (period.isEmpty()) "Период" else "Период · $period")
                     }
-                    OutlinedButton(
-                        onClick = { query = query.copy(archived = !query.archived) },
-                        colors = filterFieldColors(query.archived, false),
-                    ) {
-                        Icon(painterResource(R.drawable.ic_archive), contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Архив", maxLines = 1)
-                    }
+                    if (!compact) archiveButton()
                     Box {
                         var sortOpen by remember { mutableStateOf(false) }
                         OutlinedButton({ sortOpen = true }) { Text("Сортировка: ${query.sort.label}") }
@@ -641,6 +674,34 @@ private fun OrdersScreen(
                         TextButton({ resetFilters() }) { Text("Сбросить") }
                     }
                 }
+                if (compact) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 12.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        OutlinedButton(
+                            onClick = {
+                                focus.clearFocus()
+                                filtersExpanded = !filtersExpanded
+                                if (!filtersExpanded) {
+                                    periodOpen = false
+                                    clientFilterOpen = false
+                                }
+                            },
+                            colors = filterFieldColors(filtersExpanded || query.hasSelection, false),
+                        ) {
+                            Text("Фильтры")
+                            Spacer(Modifier.width(6.dp))
+                            Icon(painterResource(R.drawable.ic_chevron_down), null, Modifier.size(16.dp))
+                        }
+                        archiveButton()
+                    }
+                    if (filtersExpanded) FlowRow(
+                        Modifier.fillMaxWidth().padding(horizontal = 12.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    ) { filterButtons() }
+                } else Row(
+                    Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) { filterButtons() }
                 if (periodOpen) {
                     PeriodFilterPanel(
                         from = query.dateFrom,
