@@ -117,8 +117,8 @@ internal object Palette {
         dimensionLine = 0xFF596983,
         canvasGuide = 0xFF687A97,
         drawingToolbar = 0xFFE2E8F2,
-        drawingHeader = 0xFFE8ECF3,
-        drawingPanel = 0xFFECF0F6,
+        drawingHeader = 0xFFDBE0EB,
+        drawingPanel = 0xFFE9EDF3,
     )
 
     val Dark = Tokens(
@@ -168,7 +168,7 @@ internal object Palette {
         dimensionLine = 0xFFA8B6CD,
         canvasGuide = 0xFF8195B6,
         drawingToolbar = 0xFF2B384C,
-        drawingHeader = 0xFF263244,
+        drawingHeader = 0xFF222C3D,
         drawingPanel = 0xFF253247,
     )
 }

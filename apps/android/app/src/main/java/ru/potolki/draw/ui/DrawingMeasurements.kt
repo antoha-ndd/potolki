@@ -95,6 +95,7 @@ internal class OrderMeasurements(ceilings: List<DrawingDocument>) {
 }
 
 internal fun nextUnmeasured(contour: DrawingContour, current: MeasureSelection): MeasureSelection? {
+    if (current.mode == MeasureMode.Diagonal) return null
     val missing = missingMeasurements(contour, current.mode)
     return missing.firstOrNull {
         it.index > current.index || (it.index == current.index && it.other > current.other)

@@ -82,6 +82,7 @@ fun SketchCanvas(
     closed: Boolean,
     modifier: Modifier = Modifier,
     sides: List<Double?> = emptyList(),
+    profileSides: Set<Int> = emptySet(),
     angles: List<Double?>? = null,
     showAngles: Boolean = true,
     diagonals: List<Diagonal> = emptyList(),
@@ -98,6 +99,7 @@ fun SketchCanvas(
     onNonVertexInteraction: () -> Unit = {},
     onVertexDragEnd: ((Int, Vec2) -> Unit)? = null,
     extraContours: List<SketchCanvasPath> = emptyList(),
+    materialOutlines: List<SketchCanvasPath> = emptyList(),
     selectGeometry: Boolean = true,
     showDimensions: Boolean = true,
     emptyHint: String? = "Коснитесь холста, чтобы поставить первую точку",
@@ -323,7 +325,7 @@ fun SketchCanvas(
                 val measured = sides.getOrNull(index)
                 val length = measured ?: world[index].dist(world[next])
                 val outward = (b - a).normal() * if (winding >= 0 || !isClosed) -1f else 1f
-                drawDimension(a, b, outward, length, measured != null, selected, colors, missingMeasurementColor, labels, SketchHit.Side(index))
+                drawDimension(a, b, outward, length, measured != null, selected, colors, missingMeasurementColor, labels, SketchHit.Side(index), index in profileSides)
             }
         }
 
@@ -343,6 +345,12 @@ fun SketchCanvas(
             }
         }
         objects.forEach { drawSketchObject(it, projection, colors, labels, obstacles) }
+        materialOutlines.forEach { outline ->
+            if (outline.vertices.size >= 2) {
+                val path = sketchPath(outline.vertices.map(projection::toScreen), outline.closed)
+                drawPath(path, colors.focus, style = Stroke(3f * density))
+            }
+        }
         screen.forEachIndexed { index, point ->
             val name = vertexNames[index] ?: return@forEachIndexed
             val selected = index == selectedVertex || index == currentPreview?.index
@@ -521,13 +529,14 @@ private fun DrawScope.drawDimension(
     missingMeasurementColor: Color,
     labels: MutableList<DrawingLabel>,
     hit: SketchHit,
+    hasProfile: Boolean = false,
 ) {
     val color = if (!selected && hit is SketchHit.Diagonal) colors.diagonal else colors.ink
     val middleOnWall = (a + b) / 2f
     val candidates = dimensionLabelCandidates(middleOnWall, outward, density)
     labels += DrawingLabel("${fmt(length)} см", candidates, color, if (selected) 15 else 13,
         if (selected) LabelPriority.Active else LabelPriority.Dimension, bold = selected, leaderAnchor = middleOnWall,
-        hit = hit,
+        hit = hit, hasProfile = hasProfile,
         background = if (measured) null else missingMeasurementColor.copy(alpha = 0.10f).compositeOver(colors.paper),
         outline = if (!measured) missingMeasurementColor.copy(alpha = 0.48f)
             else (if (selected) colors.focus else colors.dimensionLine).copy(alpha = 0.48f))
@@ -688,6 +697,7 @@ private data class DrawingLabel(
     val hit: SketchHit? = null,
     val background: Color? = null,
     val outline: Color? = null,
+    val hasProfile: Boolean = false,
 )
 
 private fun DrawScope.drawSketchLabels(
@@ -707,15 +717,19 @@ private fun DrawScope.drawSketchLabels(
         paint.textSize = label.sizeSp.sp.toPx()
         paint.typeface = if (label.bold) semibold else regular
         val textWidth = paint.measureText(label.text)
+        val iconWidth = if (label.hasProfile) 18f * density else 0f
         val textHeight = paint.descent() - paint.ascent()
         val badge = if (label.leaderAnchor != null) {
             val height = textHeight + 8f * density
             Size(maxOf(textWidth + 16f * density, height), height)
         }
             else Size(textWidth + 8f * density, textHeight + 2f * density)
-        val position = findDrawingLabelPosition(badge, viewport, label.candidates, obstacles, lines, label.leaderAnchor) ?: continue
+        val total = Size(badge.width + iconWidth, badge.height)
+        val candidates = label.candidates.map { it + Offset(iconWidth / 2f, 0f) }
+        val groupPosition = findDrawingLabelPosition(total, viewport, candidates, obstacles, lines, label.leaderAnchor) ?: continue
+        val position = groupPosition - Offset(iconWidth / 2f, 0f)
         val bounds = drawingLabelBounds(position, badge)
-        obstacles += bounds.inflate(2f * density)
+        obstacles += drawingLabelBounds(groupPosition, total).inflate(2f * density)
         val anchor = label.leaderAnchor
         if (anchor != null) {
             val faint = label.outline ?: label.color.copy(alpha = 0.32f)
@@ -731,9 +745,18 @@ private fun DrawScope.drawSketchLabels(
                 cornerRadius = CornerRadius(4f * density)
             )
         }
-        label.hit?.let { hitTargets += LabelHit(bounds.inflate(4f * density), it) }
+        label.hit?.let { hitTargets += LabelHit(drawingLabelBounds(groupPosition, total).inflate(4f * density), it) }
         val baseline = position.y - (paint.ascent() + paint.descent()) / 2f
         drawContext.canvas.nativeCanvas.drawText(label.text, position.x, baseline, paint)
+        if (label.hasProfile) {
+            val left = bounds.right + 4f * density
+            val top = position.y - 6f * density
+            val stroke = 1.5f * density
+            drawLine(label.color, Offset(left, top), Offset(left, top + 12f * density), stroke)
+            drawLine(label.color, Offset(left, top + 12f * density), Offset(left + 10f * density, top + 12f * density), stroke)
+            drawLine(label.color, Offset(left + 3f * density, top + 4f * density), Offset(left + 10f * density, top + 4f * density), stroke)
+            drawLine(label.color, Offset(left + 3f * density, top + 4f * density), Offset(left + 3f * density, top + 9f * density), stroke)
+        }
     }
 }
 

@@ -1,14 +1,19 @@
 package ru.potolki.draw.ui
 
 import androidx.compose.foundation.ScrollState
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -27,6 +32,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import java.math.BigDecimal
 import ru.potolki.draw.R
@@ -50,6 +58,8 @@ internal data class MeasureSelection(val mode: MeasureMode, val index: Int = 0, 
 }
 
 private enum class MeasureConfirmation { Reset, Break }
+
+private val sideSections = listOf("Размеры", "Профиль", "Гарпун")
 
 internal fun diagonalPairs(count: Int): List<Pair<Int, Int>> = buildList {
     for (a in 0 until count) for (b in a + 2 until count) {
@@ -84,6 +94,14 @@ internal fun MeasureSheet(
     diagonalStart: Int?,
     scrollState: ScrollState,
     onBreakSide: (() -> Unit)? = null,
+    onAssignProfile: (() -> Unit)? = null,
+    assignedProfile: String? = null,
+    assignedHarpoon: String? = null,
+    sideTab: Int = 0,
+    onSideTab: (Int) -> Unit = {},
+    onAssignHarpoon: (() -> Unit)? = null,
+    onClearProfile: (() -> Unit)? = null,
+    onClearHarpoon: (() -> Unit)? = null,
     modifier: Modifier = Modifier,
 ) {
     val angular = selection.mode == MeasureMode.Angle
@@ -110,7 +128,24 @@ internal fun MeasureSheet(
                     Icon(painterResource(R.drawable.ic_chevron_down), contentDescription = "Свернуть редактор", modifier = Modifier.rotate(-90f))
                 }
             }
-            Column(Modifier.verticalScroll(scrollState).padding(bottom = 4.dp)) {
+            val hasSections = selection.mode == MeasureMode.Side && onAssignProfile != null
+            if (hasSections) SideSectionHeader(sideSections[sideTab])
+            if (hasSections && sideTab != 0) {
+                val profile = sideTab == 1
+                val assigned = if (profile) assignedProfile else assignedHarpoon
+                val materialScroll = rememberScrollState()
+                Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(materialScroll).padding(vertical = 8.dp)) {
+                    OutlinedButton(onClick = { if (profile) onAssignProfile?.invoke() else onAssignHarpoon?.invoke() }, modifier = Modifier.fillMaxWidth()) {
+                        Text(if (profile) "Назначить профиль" else "Назначить гарпун")
+                    }
+                    assigned?.let {
+                        Text(it, style = MaterialTheme.typography.bodyMedium, modifier = Modifier.padding(vertical = 8.dp))
+                        TextButton(onClick = { if (profile) onClearProfile?.invoke() else onClearHarpoon?.invoke() }) {
+                            Text(if (profile) "Очистить профиль" else "Очистить гарпун")
+                        }
+                    }
+                }
+            } else Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scrollState).padding(bottom = 4.dp)) {
 
                 if (choosingDiagonal) Text(
                     if (diagonalStart == null) "Коснитесь первой вершины" else "Коснитесь второй вершины",
@@ -167,7 +202,7 @@ internal fun MeasureSheet(
                     null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                         TextButton(
                             onClick = { confirmation = MeasureConfirmation.Reset },
-                            enabled = measured != null || keypad.text.isNotEmpty(),
+                            enabled = keypad.text.isNotEmpty() || measured != null,
                         ) { Text("Сбросить") }
                         if (selection.mode == MeasureMode.Side && onBreakSide != null) {
                             TextButton(onClick = { confirmation = MeasureConfirmation.Break }) { Text("Разорвать") }
@@ -175,7 +210,15 @@ internal fun MeasureSheet(
                     }
                     else -> Column {
                         Text(
-                            if (confirmation == MeasureConfirmation.Reset) "Сбросить размер?" else "Разорвать контур?",
+                            when (confirmation) {
+                                MeasureConfirmation.Reset -> when {
+                                    selection.mode == MeasureMode.Diagonal && measured != null -> "Удалить диагональ?"
+                                    selection.mode == MeasureMode.Angle && measured != null -> "Сбросить размер угла?"
+                                    selection.mode == MeasureMode.Side && measured != null -> "Сбросить размер стороны?"
+                                    else -> "Очистить ввод?"
+                                }
+                                else -> "Разорвать контур?"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
@@ -183,7 +226,11 @@ internal fun MeasureSheet(
                                 val action = confirmation
                                 confirmation = null
                                 when (action) {
-                                    MeasureConfirmation.Reset -> { keypad = keypad.clear(); onSet(null) }
+                                    MeasureConfirmation.Reset -> {
+                                        keypad = keypad.clear()
+                                        if (measured != null) onSet(null)
+                                        onClose()
+                                    }
                                     MeasureConfirmation.Break -> onBreakSide?.invoke()
                                     null -> Unit
                                 }
@@ -193,6 +240,34 @@ internal fun MeasureSheet(
                     }
                 }
             }
+            if (hasSections) {
+                sideSections.forEachIndexed { index, title ->
+                    if (index != sideTab) SideSectionHeader(title) {
+                        confirmation = null
+                        onSideTab(index)
+                    }
+                }
+            }
         }
+    }
+}
+
+@Composable
+private fun SideSectionHeader(title: String, onOpen: (() -> Unit)? = null) {
+    if (onOpen != null) HorizontalDivider()
+    Row(
+        Modifier.fillMaxWidth()
+            .then(if (onOpen == null) Modifier else Modifier.clickable(role = Role.Button, onClick = onOpen))
+            .heightIn(min = 48.dp)
+            .padding(horizontal = 4.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Text(title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleSmall)
+        Icon(
+            painterResource(R.drawable.ic_chevron_down),
+            contentDescription = null,
+            modifier = Modifier.size(18.dp).rotate(if (onOpen == null) 180f else 0f),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+        )
     }
 }

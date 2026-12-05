@@ -117,8 +117,8 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
         project = next
     }
     fun saveCatalog(next: MaterialCatalog): Boolean {
-        if (loadedCatalog.isFailure || runCatching { materialStore.save(next) }.isFailure) return false
-        catalog = next
+        if (loadedCatalog.isFailure) return false
+        catalog = runCatching { materialStore.save(next) }.getOrElse { return false }
         return true
     }
     fun navigateToCeiling(orderId: String, destination: CeilingDestination, edited: DrawingDocument?): Boolean {

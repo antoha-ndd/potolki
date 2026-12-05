@@ -57,6 +57,7 @@ private object ToolKey {
     const val Forms = "forms"
     const val Seam = "seam"
     const val Cut = "cut"
+    const val Materials = "materials"
     const val Object = "object"
     const val Note = "note"
     const val Pdf = "pdf"
@@ -143,6 +144,12 @@ private fun CeilingSketchEditor(
     var message by remember { mutableStateOf<String?>(null) }
     var moreOpen by remember { mutableStateOf(false) }
     var cutOpen by remember { mutableStateOf(false) }
+    var materialsOpen by rememberSaveable { mutableStateOf(false) }
+    var materialInitialCategory by remember { mutableStateOf<String?>(null) }
+    var sideTab by rememberSaveable { mutableIntStateOf(0) }
+    var offerPerimeterProfile by remember { mutableStateOf<Pair<Int, MaterialProduct>?>(null) }
+    var materialTarget by rememberSaveable { mutableStateOf("canvas") }
+    var copyMaterialSource by remember { mutableStateOf<String?>(null) }
     val drawerState = rememberDrawerState(DrawerValue.Closed)
 
     val base = doc.base
@@ -156,12 +163,13 @@ private fun CeilingSketchEditor(
     val cutoutLoops = remember(doc.contours) { doc.contours.filter { it.isCutout }.map { it.vertices } }
     val netArea = measurements.areaCm2
     val cutSpec = doc.cutSpec ?: CutSpec()
+    val cuttingParameters = remember(cutSpec) { cutSpec.copy(materials = emptyList()) }
     val exportReady = measurements.ready
     val productionObjects = remember(doc.objects, objectWalls) { doc.objects.map { it.resolveObjectWall(objectWalls) } }
-    val cutResult = remember(exportReady, display, cutoutLoops, cutSpec, productionObjects) {
-        if (exportReady) calculateCut(display, cutoutLoops, cutSpec, productionObjects) else CutResult()
+    val cutResult = remember(exportReady, display, cutoutLoops, cuttingParameters, productionObjects) {
+        if (exportReady) calculateCut(display, cutoutLoops, cuttingParameters, productionObjects) else CutResult()
     }
-    val installation = remember(cutSpec, doc.levels, productionObjects, doc.contours, doc.euroKraabMarks) {
+    val installation = remember(cuttingParameters, doc.levels, productionObjects, doc.contours, doc.euroKraabMarks) {
         buildList {
             addAll(installationIssues(cutSpec, doc.levels.map { it.heightCm }, productionObjects))
             if (doc.contours.any { it.closed && !it.isCutout }) {
@@ -205,7 +213,7 @@ private fun CeilingSketchEditor(
 
     fun commit(next: DrawingDocument) {
         // Правки живут в памяти до явного сохранения — автосохранения нет.
-        history = history.edit(next)
+        history = history.edit(next.pruneMaterialAssignments(history.document))
     }
     fun save() {
         onDocumentChange(history.document)
@@ -301,7 +309,7 @@ private fun CeilingSketchEditor(
             Placement.Object, Placement.Note -> {
                 val copy = pendingCopy
                 if (place == Placement.Object && copy != null) {
-                    commit(doc.copy(objects = doc.objects + copy.moveObjectTo(p, objectWalls)))
+                    commit(doc.addMaterialObjectCopies(copyMaterialSource, listOf(copy.moveObjectTo(p, objectWalls))))
                     pendingCopy = null
                     place = Placement.None
                     return
@@ -364,6 +372,7 @@ private fun CeilingSketchEditor(
     BackHandler {
         when {
             choosingDiagonal -> cancelDiagonal()
+            materialsOpen -> materialsOpen = false
             cutOpen -> cutOpen = false
             selection != null -> { selection = null; showInitial = false }
             place != Placement.None -> { place = Placement.None; pendingCopy = null; pendingCutout = null }
@@ -428,7 +437,11 @@ private fun CeilingSketchEditor(
     val selectedCornerForDiagonal = diagonalCreationStart(
         activeMeasure, closed, count, curvedEdges.isNotEmpty(), guide != null, place != Placement.None,
     )
-    val panelOpen = cutOpen || activeMeasure != null
+    val panelOpen = materialsOpen || cutOpen || activeMeasure != null
+    val targets = remember(materialsOpen, doc, displayContour, exportReady, cutResult.plan, configuredSeams) {
+        if (materialsOpen) materialTargets(doc, displayContour, exportReady, cutResult.plan, configuredSeams) else emptyList()
+    }
+    val selectedMaterial = targets.firstOrNull { it.key == materialTarget }
 
     fun closeMeasurements() {
         selection = null
@@ -445,6 +458,7 @@ private fun CeilingSketchEditor(
 
     val canEdit = guided == null
     val railTools = listOf(
+        ToolItem(ToolKey.Materials, "Материалы", R.drawable.ic_catalog_box, enabled = canEdit, selected = materialsOpen),
         ToolItem(ToolKey.Shape, "Фигура", R.drawable.ic_shape, enabled = canEdit),
         ToolItem(ToolKey.Ruler, "Размеры", R.drawable.ic_ruler, enabled = canEdit, selected = activeMeasure != null),
         ToolItem(ToolKey.Forms, "Формы", R.drawable.ic_layers, enabled = closed && canEdit),
@@ -456,6 +470,7 @@ private fun CeilingSketchEditor(
         ToolItem(ToolKey.More, "Ещё", R.drawable.ic_more),
     )
     val bottomTools = listOf(
+        ToolItem(ToolKey.Materials, "Материалы", R.drawable.ic_catalog_box, enabled = canEdit, selected = materialsOpen),
         ToolItem(ToolKey.Shape, "Фигура", R.drawable.ic_shape, enabled = canEdit),
         ToolItem(ToolKey.Ruler, "Размеры", R.drawable.ic_ruler, enabled = canEdit, selected = activeMeasure != null),
         ToolItem(ToolKey.Forms, "Формы", R.drawable.ic_layers, enabled = closed && canEdit),
@@ -465,8 +480,22 @@ private fun CeilingSketchEditor(
     )
 
     fun onTool(key: String) {
+        if (key != ToolKey.Materials) materialsOpen = false
         if (key != ToolKey.Cut && !(key == ToolKey.Seam && cutSpec.fabric != null)) cutOpen = false
         when (key) {
+            ToolKey.Materials -> {
+                materialInitialCategory = null
+                if (!materialsOpen) {
+                    if (base != null && edge != null) materialTarget = "wall:${base.id}:$edge"
+                    else if (base != null && vertex != null) materialTarget = "corner:${base.id}:$vertex"
+                    closeMeasurements()
+                    cancelDiagonal()
+                    place = Placement.None
+                    pendingCopy = null
+                    pendingCutout = null
+                }
+                materialsOpen = !materialsOpen
+            }
             ToolKey.Shape -> dialog = ToolDialog.Template
             ToolKey.Ruler -> if (activeMeasure != null) closeMeasurements() else {
                 show(MeasureMode.Side)
@@ -530,6 +559,7 @@ private fun CeilingSketchEditor(
                     closed = closed, modifier = Modifier.fillMaxSize(),
                     emptyHint = null,
                     sides = (0 until count).map { base?.measuredSides?.get(it) },
+                    profileSides = remember(doc) { (0 until count).filter { doc.sideProfile(it) != null }.toSet() },
                     angles = when {
                         selection != null && showInitial && closed -> SketchGeometry.interiorAnglesDeg(points)
                         curvedEdges.isNotEmpty() && displayContour != null -> displayContour.angles.map { it.computedDeg }
@@ -540,28 +570,35 @@ private fun CeilingSketchEditor(
                     measuredAngles = base?.measuredAngles.orEmpty(),
                     diagonals = if (diagonalsVisible) base?.diagonals.orEmpty() else emptyList(),
                     objects = objectGraphics,
+                    materialOutlines = remember(selectedMaterial?.key, doc, displayContour, visibleObjects, configuredSeams) {
+                        selectedMaterial?.let { materialOutlines(it.key, doc, displayContour, visibleObjects, configuredSeams) }.orEmpty()
+                    },
                     extraContours = doc.contours.map {
                         SketchCanvasPath(it.vertices, it.closed, if (it.isCutout) SketchCanvasPathStyle.Cutout else SketchCanvasPathStyle.Contour)
                     } + objectPaths + doc.levels.map { SketchCanvasPath(listOf(it.start, it.end)) } +
                         listOfNotNull(guide?.let { SketchCanvasPath(it.triangle, true, SketchCanvasPathStyle.Guide) }) + outputDocument.seams.map {
                         SketchCanvasPath(listOf(it.start, it.end), style = SketchCanvasPathStyle.Seam)
                     },
-                    selectedVertex = if (choosingDiagonal) diagonalStart else if (activeMeasure == null) vertex
+                    selectedVertex = if (materialsOpen) selectedMaterial?.vertexIndex else if (choosingDiagonal) diagonalStart else if (activeMeasure == null) vertex
                         else activeMeasure.takeIf { it.mode == MeasureMode.Angle || it.mode == MeasureMode.Steps }?.index,
-                    selectedSide = if (activeMeasure == null) edge
+                    selectedSide = if (materialsOpen) selectedMaterial?.sideStart else if (activeMeasure == null) edge
                         else activeMeasure.takeIf { it.mode == MeasureMode.Side }?.index,
                     selectedDiagonal = selection?.takeIf { it.mode == MeasureMode.Diagonal }?.let { it.index to it.other },
                     fitKey = fit to panelOpen,
                     zoomRequest = zoomRequest,
-                    selectGeometry = place == Placement.None && guide == null, showDimensions = dimensionsVisible,
+                    selectGeometry = place == Placement.None && guide == null && !(materialsOpen && materialInitialCategory in setOf("profiles", "harpoons")), showDimensions = dimensionsVisible,
                     onNonVertexInteraction = { if (choosingDiagonal) cancelDiagonal() },
-                    onBlankTap = { point -> if (guided == null) tapBlank(point) },
+                    onBlankTap = { point ->
+                        if (materialsOpen && materialInitialCategory !in setOf("profiles", "harpoons")) materialTarget = "canvas"
+                        else if (!materialsOpen && guided == null) tapBlank(point)
+                    },
                     objectAt = { point, maxDistance ->
                         if (selection != null) null else visibleObjects.minByOrNull { it.hitDistanceCm(point) }
                             ?.takeIf { it.hitDistanceCm(point) <= maxDistance }?.id
                     },
                     onObjectTap = { id ->
-                        visibleObjects.firstOrNull { it.id == id }?.let { hit ->
+                        if (materialsOpen) materialTarget = "object:$id"
+                        else visibleObjects.firstOrNull { it.id == id }?.let { hit ->
                             editingObject = hit
                             position = hit.position
                             dialog = ToolDialog.Object
@@ -569,13 +606,15 @@ private fun CeilingSketchEditor(
                     },
                     onObjectDragEnd = { id, delta ->
                         val original = visibleObjects.firstOrNull { it.id == id }
-                        if (original != null) {
+                        if (original != null && !materialsOpen) {
                             val moved = original.moveObjectTo(original.position + delta, objectWalls)
                             commit(doc.copy(objects = doc.objects.map { if (it.id == id) moved else it }))
                         }
                     },
                     onVertexTap = { i ->
-                        if (choosingDiagonal) {
+                        if (materialsOpen) {
+                            targets.firstOrNull { it.vertexIndex == i }?.let { materialTarget = it.key }
+                        } else if (choosingDiagonal) {
                             val first = diagonalStart
                             val target = first?.let { diagonalSelection(count, it, i) }
                             cancelDiagonal()
@@ -600,16 +639,18 @@ private fun CeilingSketchEditor(
                         }
                     },
                     onSideTap = { i ->
-                        edge = i
-                        vertex = null
-                        if (closed && i !in curvedEdges) {
+                        if (materialsOpen) {
+                            targets.firstOrNull { it.sideStart == i }?.let { materialTarget = it.key }
+                        } else if (closed && i !in curvedEdges) {
+                            edge = i
+                            vertex = null
                             if (selection == null) showInitial = false
                             selection = MeasureSelection(MeasureMode.Side, i)
                             message = null
-                        }
+                        } else { edge = i; vertex = null }
                     },
                     onDiagonalTap = { from, to ->
-                        if (closed) {
+                        if (closed && !materialsOpen) {
                             choosingDiagonal = false
                             diagonalStart = null
                             cutOpen = false
@@ -621,7 +662,7 @@ private fun CeilingSketchEditor(
                             }
                         }
                     },
-                    onVertexDragEnd = if (base != null && curvedEdges.isEmpty() && place == Placement.None && selection == null) { i, p ->
+                    onVertexDragEnd = if (!materialsOpen && base != null && curvedEdges.isEmpty() && place == Placement.None && selection == null) { i, p ->
                         saveContour(base.copy(vertices = display.mapIndexed { j, old -> if (i == j) p else old }, fixedGeometry = false))
                     } else null
             )
@@ -704,7 +745,22 @@ private fun CeilingSketchEditor(
         }
 
         val panelContent: @Composable (Modifier) -> Unit = { modifier ->
-            if (cutOpen) {
+            if (materialsOpen && materialInitialCategory in setOf("profiles", "harpoons") && selectedMaterial?.sideStart != null) {
+                val category = requireNotNull(materialInitialCategory)
+                SideProfilePicker(modifier, doc, catalog, selectedMaterial, category,
+                    onConfirm = { updated ->
+                        val side = selectedMaterial.sideStart
+                        val profile = updated.sideMaterial(side, category)
+                        val offer = profile != null && doc.shouldOfferPerimeterMaterial(side, category)
+                        commit(updated)
+                        materialsOpen = false
+                        if (offer && profile != null) offerPerimeterProfile = side to profile
+                    },
+                    onClose = { materialsOpen = false })
+            } else if (materialsOpen) {
+                DrawingMaterialsPanel(modifier, doc, catalog, targets, materialTarget, { materialTarget = it }, ::commit,
+                    onClose = { materialsOpen = false }, initialCategory = materialInitialCategory)
+            } else if (cutOpen) {
                 CuttingPanel(
                     modifier, cutSpec, cutResult, exportReady, cutReady, installation, productionObjects,
                     doc.levels, display.firstOrNull(), catalog, onCatalogSave,
@@ -757,6 +813,32 @@ private fun CeilingSketchEditor(
                         { measureCommit(item, it) }, { measureCommit(item, it, advance = false) },
                         { closeMeasurements() }, showInitial, choosingDiagonal, diagonalStart,
                         scrollState = panelScroll,
+                        assignedProfile = doc.sideProfile(item.index)?.takeIf { item.mode == MeasureMode.Side }?.let {
+                            listOf(it.article, it.name).filter(String::isNotBlank).joinToString(" · ")
+                        },
+                        assignedHarpoon = doc.sideMaterial(item.index, "harpoons")?.takeIf { item.mode == MeasureMode.Side }?.let {
+                            listOf(it.article, it.name).filter(String::isNotBlank).joinToString(" · ")
+                        },
+                        sideTab = sideTab,
+                        onSideTab = { sideTab = it },
+                        onClearProfile = { commit(doc.clearSideMaterial(item.index, "profiles")) },
+                        onClearHarpoon = { commit(doc.clearSideMaterial(item.index, "harpoons")) },
+                        onAssignHarpoon = if (base != null && item.mode == MeasureMode.Side) {
+                            {
+                                materialTarget = "wall:${base.id}:${item.index}"
+                                materialInitialCategory = "harpoons"
+                                cutOpen = false
+                                materialsOpen = true
+                            }
+                        } else null,
+                        onAssignProfile = if (base != null && item.mode == MeasureMode.Side) {
+                            {
+                                materialTarget = "wall:${base.id}:${item.index}"
+                                materialInitialCategory = "profiles"
+                                cutOpen = false
+                                materialsOpen = true
+                            }
+                        } else null,
                         onBreakSide = if (closed && base != null && item.mode == MeasureMode.Side) {
                             {
                                 runCatching { openContourAt(doc, base.copy(vertices = display), item.index) }
@@ -792,7 +874,7 @@ private fun CeilingSketchEditor(
                 }
             }) {
             if (landscape) ToolRail(railTools, { onTool(it) }, separatorsAfter = setOf(6),
-                showLabels = showToolLabels, onToggleLabels = { showToolLabels = !showToolLabels })
+                showLabels = showToolLabels, onToggleLabels = { showToolLabels = !showToolLabels }, onBack = { goBack() })
             Column(Modifier.weight(1f).fillMaxHeight()) {
                 Surface(color = PotolkiTheme.drawingPanels.header, contentColor = MaterialTheme.colorScheme.onSurface) {
                     Column(Modifier.fillMaxWidth()) {
@@ -819,7 +901,7 @@ private fun CeilingSketchEditor(
                             }
                             val leftControls: @Composable (Modifier) -> Unit = { modifier ->
                                 Row(modifier, verticalAlignment = Alignment.CenterVertically) {
-                                    TextButton({ goBack() }, colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказ") }
+                                    if (!landscape) TextButton({ goBack() }, colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказ") }
                                     if (dirty || doc.hasDrawingContent) {
                                         Text(
                                             if (dirty) "Не сохранено" else "Сохранено",
@@ -855,13 +937,13 @@ private fun CeilingSketchEditor(
                 BoxWithConstraints(Modifier.weight(1f).fillMaxWidth()) {
                     if (isTablet && maxWidth >= 640.dp && panelOpen) {
                         val availablePanelHeight = maxHeight
-                        val panelWidth = if (cutOpen) (maxWidth * .36f).coerceIn(300.dp, 380.dp)
+                        val panelWidth = if (cutOpen || materialsOpen) (maxWidth * .36f).coerceIn(300.dp, 380.dp)
                             else (maxWidth * .28f).coerceIn(260.dp, 300.dp)
                         Row(Modifier.fillMaxSize()) {
                             canvasContent(Modifier.weight(1f).fillMaxHeight())
                             VerticalDivider()
                             Box(Modifier.width(panelWidth).fillMaxHeight().background(PotolkiTheme.drawingPanels.panel)) {
-                                panelContent(if (cutOpen) Modifier.fillMaxSize()
+                                panelContent(if (cutOpen || materialsOpen) Modifier.fillMaxSize()
                                     else Modifier.fillMaxWidth().heightIn(max = availablePanelHeight))
                             }
                         }
@@ -879,6 +961,21 @@ private fun CeilingSketchEditor(
                 if (!landscape && !panelOpen) BottomToolBar(bottomTools, { onTool(it) })
             }
         }
+    }
+
+    offerPerimeterProfile?.let { (side, profile) ->
+        AlertDialog(
+            onDismissRequest = { offerPerimeterProfile = null },
+            title = { Text(if (profile.category == "profiles") "Назначить профиль на весь периметр?" else "Назначить гарпун на весь периметр?") },
+            text = { Text("Остальные стороны пока без ${if (profile.category == "profiles") "профиля" else "гарпуна"}. Назначить «${profile.name}» на весь периметр?") },
+            confirmButton = {
+                TextButton({
+                    commit(history.document.assignMaterialToPerimeter(side, profile, catalog))
+                    offerPerimeterProfile = null
+                }) { Text("Да") }
+            },
+            dismissButton = { TextButton({ offerPerimeterProfile = null }) { Text("Нет") } },
+        )
     }
 
     if (moreOpen) {
@@ -1111,10 +1208,10 @@ private fun CeilingSketchEditor(
                     commit(doc.copy(objects = if (existing) doc.objects.map { if (it.id == edited.id) edited else it } else doc.objects + edited))
                     closeObject()
                 },
-                onCopies = { commit(doc.copy(objects = doc.objects + it)); closeObject() },
+                onCopies = { commit(doc.addMaterialObjectCopies(selected?.id, it)); closeObject() },
                 onSaveAll = { commit(doc.copy(objects = doc.objects + it)); closeObject() },
                 onDelete = selected?.let { { commit(doc.copy(objects = doc.objects.filterNot { obj -> obj.id == it.id })); closeObject() } },
-                onPlaceCopy = { copy -> closeObject(); pendingCopy = copy; place = Placement.Object },
+                onPlaceCopy = { copy -> copyMaterialSource = selected?.id; closeObject(); pendingCopy = copy; place = Placement.Object },
             )
         }
         ToolDialog.Note -> TextEntryDialog("Подсказка", "Текст", { dialog = null }) { text ->
