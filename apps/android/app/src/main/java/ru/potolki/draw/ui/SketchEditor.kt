@@ -815,6 +815,7 @@ private fun CeilingSketchEditor(
                         { measureCommit(item, it) }, { measureCommit(item, it, advance = false) },
                         { closeMeasurements() }, showInitial, choosingDiagonal, diagonalStart,
                         scrollState = panelScroll,
+                        scrollWholePanel = !isTablet && landscape,
                         assignedProfile = doc.sideProfile(item.index)?.takeIf { item.mode == MeasureMode.Side }?.let {
                             listOf(it.article, it.name).filter(String::isNotBlank).joinToString(" · ")
                         },

@@ -102,6 +102,7 @@ internal fun MeasureSheet(
     onAssignHarpoon: (() -> Unit)? = null,
     onClearProfile: (() -> Unit)? = null,
     onClearHarpoon: (() -> Unit)? = null,
+    scrollWholePanel: Boolean = false,
     modifier: Modifier = Modifier,
 ) {
     val angular = selection.mode == MeasureMode.Angle
@@ -115,9 +116,16 @@ internal fun MeasureSheet(
             scrollState.animateScrollTo(scrollState.maxValue)
         }
     }
+    LaunchedEffect(sideTab, scrollWholePanel) {
+        if (scrollWholePanel) scrollState.scrollTo(0)
+    }
 
     Surface(modifier, color = PotolkiTheme.drawingPanels.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+        Column(
+            Modifier.fillMaxWidth()
+                .then(if (scrollWholePanel) Modifier.verticalScroll(scrollState) else Modifier)
+                .padding(horizontal = 12.dp),
+        ) {
             Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                 Text(
                     "${selection.mode.title} ${selection.targetLabel(count)}",
@@ -129,12 +137,13 @@ internal fun MeasureSheet(
                 }
             }
             val hasSections = selection.mode == MeasureMode.Side && onAssignProfile != null
+            val content = if (scrollWholePanel) Modifier.fillMaxWidth() else Modifier.weight(1f, fill = false).fillMaxWidth()
             if (hasSections) SideSectionHeader(sideSections[sideTab])
             if (hasSections && sideTab != 0) {
                 val profile = sideTab == 1
                 val assigned = if (profile) assignedProfile else assignedHarpoon
                 val materialScroll = rememberScrollState()
-                Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(materialScroll).padding(vertical = 8.dp)) {
+                Column(content.then(if (scrollWholePanel) Modifier else Modifier.verticalScroll(materialScroll)).padding(vertical = 8.dp)) {
                     OutlinedButton(onClick = { if (profile) onAssignProfile?.invoke() else onAssignHarpoon?.invoke() }, modifier = Modifier.fillMaxWidth()) {
                         Text(if (profile) "Назначить профиль" else "Назначить гарпун")
                     }
@@ -145,7 +154,7 @@ internal fun MeasureSheet(
                         }
                     }
                 }
-            } else Column(Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scrollState).padding(bottom = 4.dp)) {
+            } else Column(content.then(if (scrollWholePanel) Modifier else Modifier.verticalScroll(scrollState)).padding(bottom = 4.dp)) {
 
                 if (choosingDiagonal) Text(
                     if (diagonalStart == null) "Коснитесь первой вершины" else "Коснитесь второй вершины",
