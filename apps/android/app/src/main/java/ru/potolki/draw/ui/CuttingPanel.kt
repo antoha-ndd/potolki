@@ -99,11 +99,14 @@ internal fun CuttingPanel(
                             }
                         }
                     } else if (section == CutSection.Settings) {
-                        CutSettingsFields(spec, onUpdate)
+                        CutSettingsFields(spec, onUpdate) { section = null }
                     } else if (section == CutSection.Drop) {
                         CeilingDropFields(spec, onUpdate) { section = null }
                     } else if (section == CutSection.Seams) {
-                        result.problem?.let { Text(it.label(), color = MaterialTheme.colorScheme.error) }
+                        result.problem?.let {
+                            val assigned = document.materialRows().any { row -> row.target == "canvas" && row.product.category == "fabrics" }
+                            Text(if (it == CutProblem.Fabric && assigned) "У выбранного полотна не заполнены ширина и усадка в справочнике." else it.label(), color = MaterialTheme.colorScheme.error)
+                        }
                         result.plan?.let { PlanReadout(it) }
                         ManualSeamFields(spec, result.plan, onUpdate)
                     } else {
@@ -223,7 +226,7 @@ private fun <T> CataloguePicker(
 }
 
 @Composable
-private fun CutSettingsFields(spec: CutSpec, onUpdate: (CutSpec) -> Unit) {
+private fun CutSettingsFields(spec: CutSpec, onUpdate: (CutSpec) -> Unit, onDone: () -> Unit) {
     var length by remember(spec.alongAllowanceCm) { mutableStateOf(spec.alongAllowanceCm.fieldValue()) }
     var width by remember(spec.acrossAllowanceCm) { mutableStateOf(spec.acrossAllowanceCm.fieldValue()) }
     var gap by remember(spec.gapCm) { mutableStateOf(spec.gapCm.fieldValue()) }
@@ -240,6 +243,7 @@ private fun CutSettingsFields(spec: CutSpec, onUpdate: (CutSpec) -> Unit) {
             alongAllowanceCm = requireNotNull(along), acrossAllowanceCm = requireNotNull(across),
             gapCm = gap.productionNumber(),
         ))
+        onDone()
     }, enabled = along != null && along >= 0 && across != null && across >= 0 && optionalValid, colors = aprioriButtonColors()) {
         Text("Применить параметры")
     }

@@ -31,14 +31,14 @@ object DrawingPdfExport {
     }
 
     /** Writes a dimensioned A4 plan. The caller owns [output]. */
-    fun write(document: DrawingDocument, vertices: List<Vec2>, output: OutputStream) {
+    fun write(document: DrawingDocument, vertices: List<Vec2>, output: OutputStream, order: Order? = null, client: Client? = null) {
         val base = requireNotNull(document.base) { "Отсутствует основной контур" }
         require(base.closed && vertices.size >= 3 && vertices.size == base.vertices.size) {
             "Для экспорта нужен замкнутый контур"
         }
         require(vertices.all { it.x.isFinite() && it.y.isFinite() }) { "Некорректные координаты контура" }
         val drawing = base.copy(vertices = vertices)
-        val report = Report(document, drawing)
+        val report = Report(document, drawing, order, client)
         val pdf = PdfDocument()
         try {
             report.writePages(pdf)
@@ -48,7 +48,7 @@ object DrawingPdfExport {
         }
     }
 
-    private class Report(private val document: DrawingDocument, private val base: DrawingContour) {
+    private class Report(private val document: DrawingDocument, private val base: DrawingContour, private val order: Order?, private val client: Client?) {
         private val vertexNames = base.constructionVertexNames
         private fun name(index: Int) = vertexNames[index] ?: vertexName(index)
         private val ink = Color.rgb(24, 35, 49)
@@ -69,7 +69,8 @@ object DrawingPdfExport {
             val perimeter = (base.perimeterCm + holes.sumOf { it.perimeterCm }) / 100.0
             val rows = tableRows(document, base)
             val pages = splitPages(rows)
-            val pageCount = pages.size
+            val orderPages = order?.let { orderLines(it, client).chunked(36) }.orEmpty()
+            val pageCount = pages.size + orderPages.size
             page(pdf, 1, pageCount) { canvas ->
                 text(canvas, "План потолка", MARGIN, 47f, 12f, accent, bold = true)
                 text(canvas, document.title, MARGIN, 78f, 24f, ink, bold = true, maxWidth = CONTENT_WIDTH)
@@ -87,6 +88,30 @@ object DrawingPdfExport {
                 page(pdf, index + 2, pageCount) { canvas ->
                     text(canvas, document.title, MARGIN, 51f, 17f, ink, bold = true, maxWidth = CONTENT_WIDTH)
                     table(canvas, pageRows, 92f)
+                }
+            }
+            orderPages.forEachIndexed { index, lines ->
+                page(pdf, pages.size + index + 1, pageCount) { canvas ->
+                    text(canvas, "Данные заказа и клиента", MARGIN, 51f, 17f, ink, bold = true, maxWidth = CONTENT_WIDTH)
+                    lines.forEachIndexed { lineIndex, line -> text(canvas, line, MARGIN, 82f + lineIndex * 19f, 10f, ink) }
+                }
+            }
+        }
+
+        private fun orderLines(order: Order, client: Client?): List<String> {
+            val pen = lettering(10f, ink, false)
+            return buildList {
+                orderPdfFields(order, client).forEach { (label, value) ->
+                    val lines = ("$label: $value").split('\n')
+                    lines.forEach { line ->
+                        if (line.isEmpty()) add("")
+                        var rest = line
+                        while (rest.isNotEmpty()) {
+                            val count = pen.breakText(rest, true, CONTENT_WIDTH, null).coerceAtLeast(1)
+                            add(rest.take(count))
+                            rest = rest.drop(count)
+                        }
+                    }
                 }
             }
         }
@@ -177,6 +202,16 @@ object DrawingPdfExport {
                 val p = project(point)
                 canvas.drawCircle(p.x, p.y, 2.3f, fill(accent))
                 badge(canvas, name(i), Point(p.x, p.y - 10f), accent)
+            }
+            objects.forEach { obj ->
+                for (key in listOf("referenceWall1", "referenceWall2")) {
+                    val wall = walls.firstOrNull { it.index == obj.attributes[key]?.toIntOrNull() } ?: continue
+                    val foot = obj.position - wall.inward * wall.offset(obj.position)
+                    val from = project(obj.position)
+                    val to = project(foot)
+                    line(canvas, from.x, from.y, to.x, to.y, accent, dashed = true)
+                    badge(canvas, "${fmt(abs(wall.offset(obj.position)))} см", midpoint(from, to), accent)
+                }
             }
             objects.forEach { obj ->
                 val p = project(obj.position)

@@ -2,7 +2,9 @@ package ru.potolki.draw.ui.components
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -123,11 +125,14 @@ fun BottomToolBar(
     onTool: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
+    BoxWithConstraints(modifier.fillMaxWidth()) {
+    val scrollable = maxWidth < 72.dp * tools.size
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .height(Sizes.toolBarHeight)
-            .background(PotolkiTheme.drawingPanels.toolbar),
+            .background(PotolkiTheme.drawingPanels.toolbar)
+            .then(if (scrollable) Modifier.horizontalScroll(rememberScrollState()) else Modifier),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         tools.forEach { tool ->
@@ -139,7 +144,7 @@ fun BottomToolBar(
             val background = if (tool.selected) MaterialTheme.colorScheme.primaryContainer else Color.Transparent
             Column(
                 modifier = Modifier
-                    .weight(1f)
+                    .then(if (scrollable) Modifier.width(72.dp) else Modifier.weight(1f))
                     .then(if (tool.enabled) Modifier.clickable { onTool(tool.key) } else Modifier)
                     .background(background, RoundedCornerShape(8.dp)),
                 horizontalAlignment = Alignment.CenterHorizontally,
@@ -163,5 +168,6 @@ fun BottomToolBar(
                 Spacer(Modifier.height(8.dp))
             }
         }
+    }
     }
 }

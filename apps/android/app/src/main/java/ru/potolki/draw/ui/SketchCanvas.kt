@@ -67,7 +67,9 @@ data class SketchCanvasObject(
     val rotationDeg: Double = 0.0
 )
 
-enum class SketchCanvasPathStyle { Contour, Cutout, Seam, Object, Guide }
+enum class SketchCanvasPathStyle { Contour, Cutout, Seam, Object, ContourLight, Guide }
+
+data class SketchReferenceMark(val center: Vec2, val foot: Vec2)
 
 data class SketchCanvasPath(
     val vertices: List<Vec2>,
@@ -101,6 +103,7 @@ fun SketchCanvas(
     canDragVertex: (Int) -> Boolean = { true },
     extraContours: List<SketchCanvasPath> = emptyList(),
     materialOutlines: List<SketchCanvasPath> = emptyList(),
+    referenceMarks: List<SketchReferenceMark> = emptyList(),
     selectGeometry: Boolean = true,
     showDimensions: Boolean = true,
     emptyHint: String? = "Коснитесь холста, чтобы поставить первую точку",
@@ -275,15 +278,26 @@ fun SketchCanvas(
                 SketchCanvasPathStyle.Cutout -> colors.outline
                 SketchCanvasPathStyle.Seam -> colors.seam
                 SketchCanvasPathStyle.Object -> colors.objectInk
+                SketchCanvasPathStyle.ContourLight -> Color(0xFFFFB74D)
                 SketchCanvasPathStyle.Guide -> colors.guide
             }
             if (contour.style == SketchCanvasPathStyle.Cutout) drawPath(path, colors.paper)
             val effect = when (contour.style) {
-                SketchCanvasPathStyle.Object -> null
+                SketchCanvasPathStyle.Object, SketchCanvasPathStyle.ContourLight -> null
                 SketchCanvasPathStyle.Guide -> PathEffect.dashPathEffect(floatArrayOf(2f * density, 4f * density))
                 else -> dash
             }
-            drawPath(path, color, style = Stroke(1.6f * density, pathEffect = effect))
+            drawPath(path, color, style = Stroke((if (contour.style == SketchCanvasPathStyle.ContourLight) 4f else 1.6f) * density, pathEffect = effect))
+        }
+        referenceMarks.forEach { mark ->
+            val a = projection.toScreen(mark.center)
+            val b = projection.toScreen(mark.foot)
+            if ((b - a).getDistance() > 2f) {
+                drawLine(colors.focus, a, b, 1.3f * density, pathEffect = dash)
+            }
+            val mid = (a + b) / 2f
+            labels += DrawingLabel("${fmt(mark.center.dist(mark.foot))} см", listOf(mid + Offset(0f, -12f * density), mid + Offset(12f * density, 0f)), colors.focus, 11, LabelPriority.Dimension,
+                outline = colors.focus.copy(alpha = 0.48f))
         }
         if (screen.size >= 2) {
             drawPath(

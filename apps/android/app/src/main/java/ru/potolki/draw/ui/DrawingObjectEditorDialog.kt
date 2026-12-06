@@ -71,7 +71,7 @@ val DrawingObjectKind.displayName: String get() = when (this) {
 private val objectKinds = listOf(
     DrawingObjectKind.DOOR, DrawingObjectKind.WINDOW, DrawingObjectKind.CORNICE,
     DrawingObjectKind.SPOTLIGHT, DrawingObjectKind.CHANDELIER, DrawingObjectKind.LIGHT_LINE,
-    DrawingObjectKind.TRACK, DrawingObjectKind.CONTOUR_LIGHT, DrawingObjectKind.PROFILE,
+    DrawingObjectKind.TRACK, DrawingObjectKind.CONTOUR_LIGHT,
     DrawingObjectKind.VENT, DrawingObjectKind.PIPE
 )
 
@@ -114,6 +114,11 @@ fun DrawingObjectEditorDialog(
     val placement = seed.wallPlacement
     val nearest = walls.nearestObjectWall(seed.position)
     val seedWall = walls.firstOrNull { it.index == placement?.wallIndex } ?: nearest?.takeIf { seed.kind.prefersWall }
+    val seedPoint = if (seed.kind.prefersWall && seedWall != null && existing == null) {
+        seedWall.point(if (seed.kind.followsWholeWall) seedWall.lengthCm / 2 else seedWall.along(seed.position), 0.0)
+    } else seed.position
+    val seedReferences = if (seed.attributes.containsKey("referenceWall1")) seed.referenceWalls(walls)
+        else defaultReferenceWalls(walls, seedPoint, seedWall?.index)
     var kind by remember(seed) { mutableStateOf(seed.kind) }
     var width by remember(seed) {
         mutableStateOf(if (existing == null && seed.kind.followsWholeWall && seedWall != null) seedWall.lengthCm.fieldText()
@@ -121,14 +126,11 @@ fun DrawingObjectEditorDialog(
         else seed.widthCm.fieldText())
     }
     var depth by remember(seed) { mutableStateOf(seed.depthCm.fieldText()) }
-    var angle by remember(seed) { mutableStateOf((placement?.angleDeg ?: seed.rotationDeg).fieldText()) }
-    var x by remember(seed) { mutableStateOf(seed.position.x.fieldText()) }
-    var y by remember(seed) { mutableStateOf(seed.position.y.fieldText()) }
-    var wallIndex by remember(seed, walls) { mutableStateOf(seedWall?.index) }
-    var along by remember(seed, walls) {
-        val initialAlong = if (seedWall != null && seed.kind.followsWholeWall) seedWall.lengthCm / 2 else seedWall?.along(seed.position)
-        mutableStateOf((placement?.alongCm ?: initialAlong ?: 0.0).fieldText())
-    }
+    var angle by remember(seed) { mutableStateOf((if (seed.kind.prefersWall) placement?.angleDeg ?: 0.0 else seed.rotationDeg).fieldText()) }
+    var wallIndex by remember(seed, walls) { mutableStateOf(seedReferences?.first?.index ?: seedWall?.index) }
+    var secondWallIndex by remember(seed, walls) { mutableStateOf(seedReferences?.second?.index) }
+    var distanceFirst by remember(seed, walls) { mutableStateOf((seedReferences?.first?.offset(seedPoint)?.coerceAtLeast(0.0) ?: 0.0).fieldText()) }
+    var distanceSecond by remember(seed, walls) { mutableStateOf((seedReferences?.second?.offset(seedPoint)?.coerceAtLeast(0.0) ?: 0.0).fieldText()) }
     var offset by remember(seed, walls) { mutableStateOf((placement?.offsetCm ?: 0.0).fieldText()) }
     var allWalls by remember(seed) { mutableStateOf(false) }
     var color by remember(seed) { mutableStateOf(seed.attributes[LIGHT_COLOR_ATTRIBUTE] ?: lightColors.keys.first()) }
@@ -140,6 +142,7 @@ fun DrawingObjectEditorDialog(
     var copyY by remember(seed) { mutableStateOf("0") }
     var copyAngle by remember(seed) { mutableStateOf("0") }
     val wall = walls.firstOrNull { it.index == wallIndex }
+    val secondWall = walls.firstOrNull { it.index == secondWallIndex }
     val outline = kind.objectShape.outlineKind
     val allowAllWalls = existing == null && kind.followsWholeWall && walls.isNotEmpty() && onSaveAll != null
     val occupiedWallIndices = objects.filter { it.kind == kind }.mapNotNull { it.wallPlacement?.wallIndex }.toSet()
@@ -148,10 +151,12 @@ fun DrawingObjectEditorDialog(
     val widthValue = width.objectNumber()?.takeIf { it > 0 }
     val depthValue = if (outline == ObjectOutlineKind.ROUND) widthValue else depth.objectNumber()?.takeIf { it > 0 }
     val angleValue = if (kind.isWallOpening) 0.0 else angle.objectNumber()
-    val alongValue = along.objectNumber()
     val offsetValue = offset.objectNumber()
-    val xValue = x.objectNumber()
-    val yValue = y.objectNumber()
+    val referencePoint = if (wall != null && secondWall != null) {
+        val firstDistance = distanceFirst.objectNumber()
+        val secondDistance = distanceSecond.objectNumber()
+        if (firstDistance != null && secondDistance != null) positionFromWallDistances(wall, firstDistance, secondWall, secondDistance) else null
+    } else null
     val dropValue = corniceDrop.objectNumber()?.takeIf { it >= 0 }
 
     fun toObject(): DrawingObject? {
@@ -164,17 +169,19 @@ fun DrawingObjectEditorDialog(
         if (kind == DrawingObjectKind.CORNICE) attributes[CORNICE_DROP_ATTRIBUTE] = (dropValue ?: return null).toString()
         val prepared = seed.copy(kind = kind, rotationDeg = turn, attributes = attributes).withDimensions(newWidth, newDepth)
         if (isBatch) return prepared.takeIf { freeWalls.isNotEmpty() && offsetValue != null }
-        if (wall != null) {
-            if (kind.prefersWall && newWidth > wall.lengthCm + DIMENSION_PRECISION_CM) return null
-            val inset = if (kind.isWallOpening) 0.0 else offsetValue ?: return null
-            val centerAlong = alongValue ?: return null
-            if (kind.followsWholeWall && abs(newWidth - wall.lengthCm) < DIMENSION_PRECISION_CM && abs(turn) < Vec2.EPS) {
-                return prepared.onWholeWall(wall, inset)
-            }
-            return prepared.onWall(wall, centerAlong, inset, turn)
-        }
-        if (kind.prefersWall) return null
-        return prepared.withoutObjectWall().copy(position = Vec2(xValue ?: return null, yValue ?: return null))
+        if (wall == null || secondWall == null) return if (!kind.prefersWall && walls.size < 2) prepared.withoutObjectWall().copy(position = seed.position) else null
+        val point = referencePoint ?: return null
+        if (contour?.closed == true && !pointInOrOnContour(point, contour.vertices)) return null
+        if (listOf(wall, secondWall).any { it.along(point) < -DIMENSION_PRECISION_CM || it.along(point) > it.lengthCm + DIMENSION_PRECISION_CM }) return null
+        if (kind.isWallOpening && abs(wall.offset(point)) > DIMENSION_PRECISION_CM) return null
+        val placed = if (kind.prefersWall) {
+            if (newWidth > wall.lengthCm + DIMENSION_PRECISION_CM) return null
+            val candidate = if (kind.followsWholeWall && abs(newWidth - wall.lengthCm) < DIMENSION_PRECISION_CM && abs(turn) < Vec2.EPS)
+                prepared.onWholeWall(wall, wall.offset(point)) else prepared.onWall(wall, wall.along(point), wall.offset(point), turn)
+            if (candidate.position.dist(point) > DIMENSION_PRECISION_CM) return null
+            candidate
+        } else prepared.withoutObjectWall().copy(position = point)
+        return placed.withReferences(wall, secondWall, point)
     }
 
     val draft = toObject()
@@ -219,9 +226,9 @@ fun DrawingObjectEditorDialog(
                         val nextWall = if (next.prefersWall) wall ?: nearest else wall
                         wallIndex = nextWall?.index
                         if (nextWall != null) {
-                            along = (if (next.followsWholeWall) nextWall.lengthCm / 2 else nextWall.along(seed.position)).fieldText()
                             offset = "0"
                             angle = "0"
+                            if (next.isWallOpening) distanceFirst = "0"
                         }
                         width = when {
                             nextWall != null && next.followsWholeWall -> nextWall.lengthCm
@@ -235,22 +242,31 @@ fun DrawingObjectEditorDialog(
                         ObjectMenu("Размещение", if (isBatch) "На все свободные стены" else "На одну стену",
                             listOf(false, true), { if (it) "На все свободные стены" else "На одну стену" }) { allWalls = it }
                     }
-                    if (!isBatch && walls.isNotEmpty()) {
-                        val wallOptions = if (kind.prefersWall) walls.map { it.index } else listOf(null) + walls.map { it.index }
-                        fun wallLabel(index: Int?): String = walls.firstOrNull { it.index == index }?.label ?: "Без привязки"
-                        ObjectMenu("Стена", wallLabel(wallIndex), wallOptions, ::wallLabel) { index ->
+                    if (!isBatch && walls.size >= 2) {
+                        fun wallLabel(index: Int?) = walls.firstOrNull { it.index == index }?.label ?: "Не выбрана"
+                        val wallOptions = walls.map { it.index }
+                        ObjectMenu("Сторона 1", wallLabel(wallIndex), wallOptions, ::wallLabel) { index ->
+                            val point = draft?.position ?: seedPoint
                             val next = walls.firstOrNull { it.index == index }
                             wallIndex = index
                             if (next != null) {
-                                along = (if (kind.followsWholeWall) next.lengthCm / 2 else next.along(seed.position)).fieldText()
-                                offset = (if (kind.prefersWall) 0.0 else next.offset(seed.position)).fieldText()
-                                angle = "0"
+                                distanceFirst = (if (kind.isWallOpening) 0.0 else next.offset(point).coerceAtLeast(0.0)).fieldText()
                                 if (kind.followsWholeWall) width = next.lengthCm.fieldText()
                                 else if (kind.prefersWall && (widthValue ?: 0.0) > next.lengthCm) width = next.lengthCm.fieldText()
-                            } else {
-                                draft?.let { x = it.position.x.fieldText(); y = it.position.y.fieldText(); angle = it.rotationDeg.fieldText() }
                             }
                         }
+                        ObjectNumberField("До стороны 1 от центра, см", distanceFirst, { distanceFirst = it })
+                        ObjectMenu("Сторона 2", wallLabel(secondWallIndex), wallOptions, ::wallLabel) { index ->
+                            val point = draft?.position ?: seedPoint
+                            secondWallIndex = index
+                            walls.firstOrNull { it.index == index }?.let { distanceSecond = it.offset(point).coerceAtLeast(0.0).fieldText() }
+                        }
+                        ObjectNumberField("До стороны 2 от центра, см", distanceSecond, { distanceSecond = it })
+                        if (referencePoint == null) Text("Выберите две непараллельные стороны и укажите расстояния.", color = MaterialTheme.colorScheme.error)
+                        else if (draft == null) Text("Проверьте положение центра и длину сторон. Перпендикуляры должны попадать на выбранные стороны.", color = MaterialTheme.colorScheme.error)
+                        if (kind.isWallOpening) Text("Дверь или окно должно находиться на первой стороне: расстояние до неё — 0 см.", style = MaterialTheme.typography.bodySmall)
+                    } else if (!isBatch && !kind.prefersWall) {
+                        Text("На контуре нет двух прямых сторон. Положение задаётся касанием чертежа.", style = MaterialTheme.typography.bodySmall)
                     }
                     if (kind.prefersWall && walls.isEmpty()) Text("Добавьте стену, чтобы разместить объект.")
                     if (isBatch) Text(if (freeWalls.isEmpty()) "Свободных стен нет" else "Свободных стен: ${freeWalls.size}")
@@ -270,23 +286,15 @@ fun DrawingObjectEditorDialog(
                     if (kind == DrawingObjectKind.LIGHT_LINE || kind == DrawingObjectKind.CONTOUR_LIGHT) {
                         ObjectMenu("Цвет", lightColors[color] ?: color, lightColors.keys.toList(), { lightColors.getValue(it) }) { color = it }
                     }
-                    if (wall != null || isBatch) {
-                        if (!isBatch) ObjectNumberField("Центр от начала стены, см", along, { along = it })
-                        if (!kind.isWallOpening) ObjectNumberField("Отступ от стены до центра, см", offset, { offset = it }, signed = true)
-                    } else if (!kind.prefersWall) {
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                            ObjectNumberField("X, см", x, { x = it }, Modifier.weight(1f), signed = true)
-                            ObjectNumberField("Y, см", y, { y = it }, Modifier.weight(1f), signed = true)
-                        }
-                    }
+                    if (isBatch && !kind.isWallOpening) ObjectNumberField("Отступ от стены до центра, см", offset, { offset = it })
                     if (!isBatch && !kind.isWallOpening) {
-                        ObjectNumberField(if (wall == null) "Поворот, °" else "Поворот от стены, °", angle, { angle = it }, signed = true)
+                        ObjectNumberField(if (wall == null || !kind.prefersWall) "Поворот, °" else "Поворот от стены, °", angle, { angle = it }, signed = true)
                     }
                     if (wall != null && !kind.isWallOpening && !isBatch) {
                         Row {
-                            TextButton(onClick = { angle = "0" }) { Text("Вдоль стены") }
+                            TextButton(onClick = { angle = (if (kind.prefersWall) 0.0 else wall.angleDeg).fieldText() }) { Text("Вдоль стены") }
                             val bearing = draft?.let { wall.bearingToClosestVertex(it.position) }
-                            TextButton(enabled = bearing != null, onClick = { if (bearing != null) angle = (bearing - wall.angleDeg).fieldText() }) { Text("На угол") }
+                            TextButton(enabled = bearing != null, onClick = { if (bearing != null) angle = (if (kind.prefersWall) bearing - wall.angleDeg else bearing).fieldText() }) { Text("На угол") }
                         }
                     }
                     if (existing != null) {
@@ -303,8 +311,8 @@ fun DrawingObjectEditorDialog(
                 Button(enabled = canCopy, onClick = {
                     if (draft != null && seriesCount != null && seriesAngle != null) {
                         if (usesWallSeries && wall != null && wallStep != null) {
-                            onCopies(draft.wallSeries(wall, seriesCount, wallStep, seriesAngle))
-                        } else if (seriesStep != null) onCopies(draft.offsetCopies(seriesCount, seriesStep, seriesAngle))
+                            onCopies(draft.wallSeries(wall, seriesCount, wallStep, seriesAngle).map { it.updateReferenceDistances(walls) })
+                        } else if (seriesStep != null) onCopies(draft.offsetCopies(seriesCount, seriesStep, seriesAngle).map { it.updateReferenceDistances(walls) })
                     }
                 }, colors = aprioriButtonColors()) { Text("Создать серию") }
             } else {
@@ -312,7 +320,8 @@ fun DrawingObjectEditorDialog(
                     if (draft != null) {
                         if (isBatch && offsetValue != null) {
                             onSaveAll?.invoke(freeWalls.map { segment ->
-                                draft.copyForPlacement().onWholeWall(segment, offsetValue)
+                                val placed = draft.copyForPlacement().onWholeWall(segment, offsetValue)
+                                defaultReferenceWalls(walls, placed.position, segment.index)?.let { placed.withReferences(it.first, it.second, placed.position) } ?: placed
                             })
                         } else onSave(draft)
                     }

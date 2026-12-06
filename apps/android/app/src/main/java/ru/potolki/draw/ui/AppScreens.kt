@@ -246,6 +246,8 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
             } else {
                 SketchEditor(
                     document = ceiling,
+                    order = order,
+                    client = project.clientOf(order),
                     orderCeilings = order.ceilings,
                     catalog = catalog,
                     onCatalogSave = { saveCatalog(it) },
