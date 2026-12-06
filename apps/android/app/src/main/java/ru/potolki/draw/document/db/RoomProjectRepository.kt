@@ -111,7 +111,7 @@ internal class RoomProjectRepository(context: Context) {
         val today = LocalDate.now()
         val id = UUID.randomUUID().toString()
         val allocated = allocateNumber(format, id, today) ?: return@numberTransaction null
-        val order = Order(id = id, number = allocated.first, numberDeviceCode = deviceCode, numberDisplay = allocated.second, date = today.toString())
+        val order = Order(id = id, number = allocated.first, numberDeviceCode = deviceCode, numberDisplay = allocated.second, date = today.toString(), ceilings = emptyList())
         db.orderDao().upsert(order.toEntity())
         order.ceilings.forEachIndexed { index, ceiling ->
             db.ceilingDao().upsert(ceiling.toEntity(order.id, index))
@@ -198,10 +198,11 @@ internal class RoomProjectRepository(context: Context) {
         val clients = db.clientDao().all().map { it.toClient() }
         val ceilingsByOrder = db.ceilingDao().all().groupBy { it.orderId }
         val orders = orderEntities.mapNotNull { entity ->
-            val ceilings = ceilingsByOrder[entity.id].orEmpty().mapNotNull { row ->
+            val storedCeilings = ceilingsByOrder[entity.id].orEmpty()
+            val ceilings = storedCeilings.mapNotNull { row ->
                 runCatching { row.toDrawing() }.getOrNull()
             }
-            if (ceilings.isEmpty()) null else entity.toOrder(ceilings)
+            if (storedCeilings.isNotEmpty() && ceilings.isEmpty()) null else entity.toOrder(ceilings)
         }
         if (orders.isEmpty()) return null
         val active = db.metaDao().get(KEY_ACTIVE_ORDER)
@@ -322,7 +323,7 @@ private fun OrderEntity.toOrder(ceilings: List<DrawingDocument>) = Order(
     installDate = installDate,
     archived = archived,
     ceilings = ceilings,
-    activeCeilingId = ceilings.firstOrNull { it.id == activeCeilingId }?.id ?: ceilings.first().id,
+    activeCeilingId = ceilings.firstOrNull { it.id == activeCeilingId }?.id ?: ceilings.firstOrNull()?.id.orEmpty(),
     numberDeviceCode = numberDeviceCode,
     numberPrefix = numberPrefix,
     numberDisplay = numberDisplay,

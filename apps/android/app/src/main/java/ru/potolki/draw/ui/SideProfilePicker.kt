@@ -28,7 +28,7 @@ internal fun SideProfilePicker(
 ) {
     var query by rememberSaveable(target.key, category) { mutableStateOf("") }
     var selectedId by rememberSaveable(target.key, category) { mutableStateOf<String?>(null) }
-    val title = if (category == "profiles") "Профиль" else "Гарпун"
+    val title = when (category) { "profiles" -> "Профиль"; "fabrics" -> "Полотно"; else -> "Гарпун" }
     val products = remember(catalog) { catalog.materialProducts() }
     val assignments = remember(document) { document.materialRows() }
     val matches = remember(products, assignments, query, category) {
@@ -40,10 +40,10 @@ internal fun SideProfilePicker(
             Text("$title · ${target.title}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             IconButton(onClose) { Icon(painterResource(R.drawable.ic_close), "Закрыть выбор") }
         }
-        ProductionField(if (category == "profiles") "Поиск профиля" else "Поиск гарпуна", query, { query = it }, numeric = false)
+        ProductionField(when (category) { "profiles" -> "Поиск профиля"; "fabrics" -> "Поиск полотна"; else -> "Поиск гарпуна" }, query, { query = it }, numeric = false)
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            if (matches.isEmpty()) item { Text(if (category == "profiles") "Профили не найдены" else "Гарпуны не найдены") }
+            if (matches.isEmpty()) item { Text(when (category) { "profiles" -> "Профили не найдены"; "fabrics" -> "Полотна не найдены"; else -> "Гарпуны не найдены" }) }
             items(matches, key = { it.id }) { profile ->
                 val selected = selectedId == profile.id
                 Surface(
@@ -64,8 +64,8 @@ internal fun SideProfilePicker(
                             }
                         }
                         if (selected) {
-                            IconButton(onClick = { onConfirm(document.assignMaterial(target, profile, catalog)) }) {
-                                Icon(painterResource(R.drawable.ic_check), if (category == "profiles") "Подтвердить выбор профиля" else "Подтвердить выбор гарпуна")
+                            TextButton(onClick = { onConfirm(document.assignMaterial(target, profile, catalog)) }) {
+                                Text("ОК?")
                             }
                         }
                     }

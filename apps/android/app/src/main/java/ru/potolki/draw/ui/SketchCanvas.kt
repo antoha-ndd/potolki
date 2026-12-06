@@ -98,6 +98,7 @@ fun SketchCanvas(
     onDiagonalTap: (Int, Int) -> Unit = { _, _ -> },
     onNonVertexInteraction: () -> Unit = {},
     onVertexDragEnd: ((Int, Vec2) -> Unit)? = null,
+    canDragVertex: (Int) -> Boolean = { true },
     extraContours: List<SketchCanvasPath> = emptyList(),
     materialOutlines: List<SketchCanvasPath> = emptyList(),
     selectGeometry: Boolean = true,
@@ -136,6 +137,7 @@ fun SketchCanvas(
     val nonVertexInteraction by rememberUpdatedState(onNonVertexInteraction)
     val visibleDiagonals by rememberUpdatedState(diagonals.map { it.from to it.to } + listOfNotNull(selectedDiagonal))
     val dragEnd by rememberUpdatedState(onVertexDragEnd)
+    val canDrag by rememberUpdatedState(canDragVertex)
     val hitObject by rememberUpdatedState(objectAt)
     val tapObject by rememberUpdatedState(onObjectTap)
     val moveObject by rememberUpdatedState(onObjectDragEnd)
@@ -169,7 +171,9 @@ fun SketchCanvas(
                         SketchHit.Blank
                     }
                     if (labelHit != null || objectId != null || hit !is SketchHit.Vertex) nonVertexInteraction()
-                    val draggedIndex = (hit as? SketchHit.Vertex)?.index?.takeIf { dragEnd != null && objectId == null && labelHit == null }
+                    val draggedIndex = (hit as? SketchHit.Vertex)?.index?.takeIf {
+                        dragEnd != null && objectId == null && labelHit == null && canDrag(it)
+                    }
                     val originalPoint = draggedIndex?.let { geometry.vertices[it] }
                     var moved = false
                     var multitouch = false
@@ -222,7 +226,7 @@ fun SketchCanvas(
                                     if (originalPoint != null) {
                                         val target = originalPoint + (initialProjection.toWorld(pointer.position) - downInWorld)
                                         preview = VertexPreview(draggedIndex, target)
-                                    } else if (objectId == null) {
+                                    } else if (objectId == null && hit !is SketchHit.Vertex) {
                                         val pan = if (wasMoved) pointer.position - pointer.previousPosition else displacement
                                         camera = camera.copy(pan = camera.pan + pan)
                                     }
@@ -329,11 +333,10 @@ fun SketchCanvas(
             }
         }
 
-        if (showAngles || measuredAngles.isNotEmpty()) {
+        if (showAngles) {
             for (index in screen.indices) {
                 if (!isClosed && (index == 0 || index == screen.lastIndex)) continue
                 val enteredAngle = measuredAngles[index]
-                if (!showAngles && enteredAngle == null) continue
                 val joint = jointTangents[index]
                 val angle = if (joint != null) {
                     screenJoint(screen, index, joint)
@@ -531,14 +534,14 @@ private fun DrawScope.drawDimension(
     hit: SketchHit,
     hasProfile: Boolean = false,
 ) {
-    val color = if (!selected && hit is SketchHit.Diagonal) colors.diagonal else colors.ink
+    val color = if (!measured) missingMeasurementColor else if (!selected && hit is SketchHit.Diagonal) colors.diagonal else colors.ink
     val middleOnWall = (a + b) / 2f
     val candidates = dimensionLabelCandidates(middleOnWall, outward, density)
     labels += DrawingLabel("${fmt(length)} см", candidates, color, if (selected) 15 else 13,
         if (selected) LabelPriority.Active else LabelPriority.Dimension, bold = selected, leaderAnchor = middleOnWall,
         hit = hit, hasProfile = hasProfile,
-        background = if (measured) null else missingMeasurementColor.copy(alpha = 0.10f).compositeOver(colors.paper),
-        outline = if (!measured) missingMeasurementColor.copy(alpha = 0.48f)
+        background = if (measured) null else missingMeasurementColor.copy(alpha = 0.18f).compositeOver(colors.paper),
+        outline = if (!measured) missingMeasurementColor
             else (if (selected) colors.focus else colors.dimensionLine).copy(alpha = 0.48f))
 }
 

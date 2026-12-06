@@ -13,6 +13,7 @@ import androidx.compose.ui.unit.dp
 import ru.potolki.draw.document.DrawingLevel
 import ru.potolki.draw.document.DrawingObject
 import ru.potolki.draw.document.DrawingObjectKind
+import ru.potolki.draw.document.DrawingDocument
 import ru.potolki.draw.geometry.Vec2
 import ru.potolki.draw.geometry.depthCm
 import ru.potolki.draw.geometry.fmt
@@ -23,7 +24,7 @@ import ru.potolki.draw.production.*
 import ru.potolki.draw.ui.theme.PotolkiTheme
 
 private enum class CutSection(val title: String) {
-    Settings("Параметры потолка"), Seams("Направление и швы"),
+    Settings("Параметры потолка"), Drop("Опуск потолка"), Seams("Направление и швы"),
 }
 
 @Composable
@@ -38,7 +39,8 @@ internal fun CuttingPanel(
     levels: List<DrawingLevel>,
     origin: Vec2?,
     catalog: MaterialCatalog,
-    onCatalogSave: (MaterialCatalog) -> Boolean,
+    document: DrawingDocument,
+    onDocumentUpdate: (DrawingDocument) -> Unit,
     onUpdate: (CutSpec) -> Unit,
     onObjectUpdate: (DrawingObject) -> Unit,
     onSurvey: () -> Unit,
@@ -46,21 +48,28 @@ internal fun CuttingPanel(
     onClose: () -> Unit,
 ) {
     val focus = LocalFocusManager.current
-    var showCatalog by remember { mutableStateOf(false) }
+    var choosingFabric by remember { mutableStateOf(false) }
     var section by remember { mutableStateOf<CutSection?>(null) }
     var selectedObject by remember { mutableStateOf<String?>(null) }
     var recommendFailed by remember { mutableStateOf(false) }
+    var objectsExpanded by remember { mutableStateOf(false) }
     fun back() {
         focus.clearFocus()
         when {
-            showCatalog -> showCatalog = false
+            choosingFabric -> choosingFabric = false
             selectedObject != null -> selectedObject = null
             section != null -> section = null
             else -> onClose()
         }
     }
 
-    BackHandler(enabled = showCatalog || selectedObject != null || section != null) { back() }
+    BackHandler(enabled = choosingFabric || selectedObject != null || section != null) { back() }
+    if (choosingFabric) {
+        SideProfilePicker(modifier, document, catalog, MaterialTarget("canvas", "Полотно потолка", listOf("fabrics")), "fabrics",
+            onConfirm = { updated -> onDocumentUpdate(updated); choosingFabric = false; recommendFailed = false },
+            onClose = { choosingFabric = false })
+        return
+    }
     Surface(modifier, color = PotolkiTheme.drawingPanels.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column {
             val item = objects.firstOrNull { it.id == selectedObject }
@@ -69,16 +78,13 @@ internal fun CuttingPanel(
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 val title = when {
-                    showCatalog -> "Материалы"
                     item != null -> item.kind.displayName
                     else -> section?.title ?: "Раскрой"
                 }
                 Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
-                TextButton({ back() }) { Text(if (showCatalog || item != null || section != null) "Назад" else "Свернуть") }
+                TextButton({ back() }) { Text(if (item != null || section != null) "Назад" else "Свернуть") }
             }
-            if (showCatalog) {
-                MaterialCatalogContent(catalog, onCatalogSave, Modifier.weight(1f, fill = false))
-            } else {
+            run {
                 val scroll = key(section, item?.id) { rememberScrollState() }
                 Column(
                     Modifier.weight(1f, fill = false).fillMaxWidth().verticalScroll(scroll).padding(12.dp),
@@ -94,6 +100,8 @@ internal fun CuttingPanel(
                         }
                     } else if (section == CutSection.Settings) {
                         CutSettingsFields(spec, catalog.profiles, onUpdate)
+                    } else if (section == CutSection.Drop) {
+                        CeilingDropFields(spec, onUpdate) { section = null }
                     } else if (section == CutSection.Seams) {
                         result.problem?.let { Text(it.label(), color = MaterialTheme.colorScheme.error) }
                         result.plan?.let { PlanReadout(it) }
@@ -108,13 +116,17 @@ internal fun CuttingPanel(
                             style = MaterialTheme.typography.titleSmall,
                         )
                         if (!surveyReady) OutlinedButton(onSurvey) { Text("К промерам") }
-                        CataloguePicker(
-                            spec.fabric?.label, "Выбрать полотно", catalog.fabrics.sortedBy { it.label }, { it.label },
-                        ) {
-                            onUpdate(spec.copy(fabric = it))
-                            recommendFailed = false
+                        Text("1. Выберите полотно", style = MaterialTheme.typography.titleSmall)
+                        FilledTonalButton({ choosingFabric = true }, modifier = Modifier.fillMaxWidth()) { Text("Выбрать полотно") }
+                        val assignedFabric = document.materialRows().firstOrNull { it.target == "canvas" && it.product.category == "fabrics" }?.product
+                        (assignedFabric?.let { listOf(it.article, it.name).filter(String::isNotBlank).joinToString(" · ") } ?: spec.fabric?.label)?.let {
+                            Text(it, style = MaterialTheme.typography.bodyMedium)
                         }
-                        TextButton({ showCatalog = true }) { Text("Справочник материалов") }
+                        Text("2. Настройте раскрой", style = MaterialTheme.typography.titleSmall)
+                        OutlinedButton({ section = CutSection.Drop }, modifier = Modifier.fillMaxWidth()) { Text("Опуск потолка") }
+                        Text(spec.dropCm?.let { "${fmt(it)} см" } ?: "Не указан", style = MaterialTheme.typography.bodySmall)
+                        OutlinedButton({ section = CutSection.Settings }, modifier = Modifier.fillMaxWidth()) { Text("Параметры и припуски") }
+                        OutlinedButton({ section = CutSection.Seams }, modifier = Modifier.fillMaxWidth()) { Text("Направление и швы") }
                         if (catalog.fabrics.isNotEmpty() && surveyReady) {
                             OutlinedButton({ recommendFailed = !onRecommend() }) {
                                 Text(if (spec.fabric == null) "Подобрать рулон" else "Подобрать по фактуре")
@@ -122,8 +134,9 @@ internal fun CuttingPanel(
                             if (recommendFailed) Text("Для этих параметров рулон не найден", color = MaterialTheme.colorScheme.error)
                         }
                         if (surveyReady) {
+                            Text("3. Результат", style = MaterialTheme.typography.titleSmall)
                             result.problem?.let {
-                                Text(it.label(), color = MaterialTheme.colorScheme.error)
+                                Text(if (it == CutProblem.Fabric && assignedFabric != null) "У выбранного полотна не заполнены ширина и усадка в справочнике." else it.label(), color = MaterialTheme.colorScheme.error)
                                 if (it == CutProblem.SeamZone || it == CutProblem.Offset || it == CutProblem.RollWidth) {
                                     TextButton({ section = CutSection.Seams }) { Text("К настройкам швов") }
                                 }
@@ -131,10 +144,10 @@ internal fun CuttingPanel(
                             result.plan?.let { plan -> PlanReadout(plan) }
                         }
 
-                        val hasObjectIssues = issues.any { it.objectId != null }
-                        if (issues.isNotEmpty() || result.objectId != null) {
+                        val visibleIssues = issues.filterNot { it.objectId == null && !it.contour && it.message == "Укажите общий опуск потолка" }
+                        if (visibleIssues.isNotEmpty() || result.objectId != null) {
                             Text("Проверки", style = MaterialTheme.typography.titleSmall)
-                            issues.forEach { issue ->
+                            visibleIssues.forEach { issue ->
                                 val related = objects.firstOrNull { it.id == issue.objectId }
                                 if (issue.contour) {
                                     TextButton(onClose) { Text(issue.message) }
@@ -154,21 +167,16 @@ internal fun CuttingPanel(
                                 }
                             }
                         }
-                        HorizontalDivider()
-                        OutlinedButton({ section = CutSection.Settings }) { Text("Параметры потолка и припуски") }
-                        if (spec.fabric != null && surveyReady) {
-                            OutlinedButton({ section = CutSection.Seams }) { Text("Направление и швы") }
-                        }
                         if (objects.isNotEmpty() || levels.isNotEmpty()) {
-                            HorizontalDivider()
-                            Text(if (hasObjectIssues) "Узлы и объекты для проверки" else "Узлы и объекты", style = MaterialTheme.typography.titleSmall)
-                            if (origin != null && objects.isNotEmpty()) Text("Координаты от точки A, вид сверху.", style = MaterialTheme.typography.bodySmall)
-                            levels.forEachIndexed { index, level ->
-                                Text("Перепад ${index + 1} · ${fmt(level.heightCm)} см")
+                            TextButton({ objectsExpanded = !objectsExpanded }) {
+                                Text(if (objectsExpanded) "Скрыть узлы и объекты" else "Узлы и объекты (${objects.size + levels.size})")
                             }
-                            objects.forEachIndexed { index, node ->
-                                TextButton({ selectedObject = node.id }) {
-                                    Text("№${index + 1} ${node.kind.displayName}" + (origin?.let { " · ${coordinates(node, it)}" } ?: ""))
+                            if (objectsExpanded) {
+                                levels.forEachIndexed { index, level -> Text("Перепад ${index + 1} · ${fmt(level.heightCm)} см") }
+                                objects.forEachIndexed { index, node ->
+                                    TextButton({ selectedObject = node.id }) {
+                                        Text("№${index + 1} ${node.kind.displayName}" + (origin?.let { " · ${coordinates(node, it)}" } ?: ""))
+                                    }
                                 }
                             }
                         }
@@ -218,31 +226,44 @@ private fun <T> CataloguePicker(
 private fun CutSettingsFields(spec: CutSpec, profiles: List<CeilingProfile>, onUpdate: (CutSpec) -> Unit) {
     var length by remember(spec.alongAllowanceCm) { mutableStateOf(spec.alongAllowanceCm.fieldValue()) }
     var width by remember(spec.acrossAllowanceCm) { mutableStateOf(spec.acrossAllowanceCm.fieldValue()) }
-    var drop by remember(spec.dropCm) { mutableStateOf(spec.dropCm.fieldValue()) }
     var gap by remember(spec.gapCm) { mutableStateOf(spec.gapCm.fieldValue()) }
     val focus = LocalFocusManager.current
-    CataloguePicker(spec.profile?.name, "Выбрать профиль", profiles.sortedBy { it.name }, { it.name }) {
+    CataloguePicker(spec.profile?.name, "Профиль потолка", profiles.sortedBy { it.name }, { it.name }) {
         onUpdate(spec.copy(profile = it))
     }
     spec.profile?.let { profile ->
         val gapLabel = profile.minimumGapCm?.let { " · Зазор ${fmt(it)}–${fmt(requireNotNull(profile.maximumGapCm))} см" }.orEmpty()
         Text("Минимальный опуск ${fmt(profile.minimumDropCm)} см$gapLabel", style = MaterialTheme.typography.bodySmall)
     }
-    ProductionField("Общий опуск от перекрытия, см", drop, { drop = it })
     ProductionField("Зазор профиля, см", gap, { gap = it })
     ProductionField("Припуск на каждом торце, см", length, { length = it })
     ProductionField("Припуск на каждой кромке, см", width, { width = it })
     val along = length.productionNumber()
     val across = width.productionNumber()
-    val optionalValid = listOf(drop, gap).all { it.isBlank() || (it.productionNumber()?.let { value -> value >= 0 } == true) }
+    val optionalValid = gap.isBlank() || (gap.productionNumber()?.let { it >= 0 } == true)
     Button({
         focus.clearFocus()
         onUpdate(spec.copy(
             alongAllowanceCm = requireNotNull(along), acrossAllowanceCm = requireNotNull(across),
-            dropCm = drop.productionNumber(), gapCm = gap.productionNumber(),
+            gapCm = gap.productionNumber(),
         ))
     }, enabled = along != null && along >= 0 && across != null && across >= 0 && optionalValid, colors = aprioriButtonColors()) {
         Text("Применить параметры")
+    }
+}
+
+@Composable
+private fun CeilingDropFields(spec: CutSpec, onUpdate: (CutSpec) -> Unit, onDone: () -> Unit) {
+    var drop by remember(spec.dropCm) { mutableStateOf(spec.dropCm.fieldValue()) }
+    val value = drop.productionNumber()
+    val focus = LocalFocusManager.current
+    ProductionField("Опуск от перекрытия, см", drop, { drop = it })
+    Button({
+        focus.clearFocus()
+        onUpdate(spec.copy(dropCm = value))
+        onDone()
+    }, enabled = drop.isBlank() || (value != null && value >= 0), colors = aprioriButtonColors()) {
+        Text("Применить")
     }
 }
 

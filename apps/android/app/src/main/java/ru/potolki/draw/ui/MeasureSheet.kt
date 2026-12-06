@@ -86,7 +86,7 @@ internal fun MeasureSheet(
     count: Int,
     measured: Double?,
     actual: Double?,
-    onCommit: (Double?) -> Unit,
+    onCommit: (Double?) -> Boolean,
     onSet: (Double?) -> Unit,
     onClose: () -> Unit,
     showInitial: Boolean,
@@ -103,6 +103,7 @@ internal fun MeasureSheet(
     onClearProfile: (() -> Unit)? = null,
     onClearHarpoon: (() -> Unit)? = null,
     scrollWholePanel: Boolean = false,
+    error: String? = null,
     modifier: Modifier = Modifier,
 ) {
     val angular = selection.mode == MeasureMode.Angle
@@ -161,6 +162,9 @@ internal fun MeasureSheet(
                     style = MaterialTheme.typography.bodySmall,
                 )
                 Spacer(Modifier.height(4.dp))
+                error?.let {
+                    Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                }
 
                 // Показ введённого значения и построенного.
                 Column(Modifier.fillMaxWidth()) {
@@ -199,8 +203,7 @@ internal fun MeasureSheet(
                     onPress = { confirmation = null; keypad = keypad.press(it) },
                     onAccept = {
                         keypad.value(angular)?.let { accepted ->
-                            keypad = KeypadState.empty()
-                            onCommit(accepted)
+                            if (onCommit(accepted)) keypad = KeypadState.empty()
                         }
                     },
                     acceptEnabled = value != null,
