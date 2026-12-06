@@ -134,6 +134,8 @@ private fun CeilingSketchEditor(
     var vertex by remember { mutableStateOf<Int?>(null) }
     var edge by remember { mutableStateOf<Int?>(null) }
     var dialog by remember { mutableStateOf<ToolDialog?>(null) }
+    var selectingObjectSide by remember { mutableStateOf<Int?>(null) }
+    var objectSideSelection by remember { mutableStateOf<Pair<Int, Int>?>(null) }
     var pendingTemplate by remember { mutableStateOf<DrawingContour?>(null) }
     var place by remember { mutableStateOf(Placement.None) }
     var position by remember { mutableStateOf<Vec2?>(null) }
@@ -146,6 +148,7 @@ private fun CeilingSketchEditor(
     var anglesVisible by remember { mutableStateOf(true) }
     var diagonalsVisible by remember { mutableStateOf(true) }
     var objectsVisible by remember { mutableStateOf(true) }
+    var contourLightVisible by remember { mutableStateOf(true) }
     var notesVisible by remember { mutableStateOf(true) }
     var levelsVisible by remember { mutableStateOf(true) }
     var seamsVisible by remember { mutableStateOf(true) }
@@ -242,6 +245,7 @@ private fun CeilingSketchEditor(
         message = null
     }
     fun goBack() {
+        if (selectingObjectSide != null) { selectingObjectSide = null; message = null; return }
         if (dirty) leaveConfirm = true else onBack()
     }
     fun show(mode: MeasureMode) {
@@ -435,6 +439,7 @@ private fun CeilingSketchEditor(
 
     BackHandler {
         when {
+            selectingObjectSide != null -> { selectingObjectSide = null; message = null }
             choosingDiagonal -> cancelDiagonal()
             layersOpen -> layersOpen = false
             ellipseEditorOpen -> ellipseEditorOpen = false
@@ -448,7 +453,7 @@ private fun CeilingSketchEditor(
         }
     }
 
-    val status = when (place) {
+    val status = if (selectingObjectSide != null) message ?: "Выберите сторону $selectingObjectSide на чертеже" else when (place) {
         Placement.Object -> message ?: "Коснитесь места установки объекта"
         Placement.Note -> "Укажите расположение подсказки на чертеже"
         Placement.Cutout -> message ?: "Укажите центр выреза на холсте"
@@ -466,7 +471,7 @@ private fun CeilingSketchEditor(
     val suggestion = measurements.suggestion
     val cornerCount = if (curvedEdges.isEmpty()) count else points.indices.count { base?.showsAngle(it) == true }
 
-    val visibleObjects = if (objectsVisible) productionObjects else emptyList()
+    val visibleObjects = productionObjects.filter { if (it.kind == DrawingObjectKind.CONTOUR_LIGHT) contourLightVisible else objectsVisible }
     val profileMarks = doc.euroKraabMarks.filter { it.contourId == base?.id && it.from in display.indices && it.to in display.indices }
     val objectGraphics = visibleObjects.filter { it.outlineKind == ObjectOutlineKind.ROUND }.map {
         val style = when (it.kind) {
@@ -489,7 +494,11 @@ private fun CeilingSketchEditor(
         }
     val objectPaths = visibleObjects.mapNotNull {
         when (it.outlineKind) {
-            ObjectOutlineKind.LINE -> it.axisEndpoints().let { (a, b) -> SketchCanvasPath(listOf(a, b), style = if (it.kind == DrawingObjectKind.CONTOUR_LIGHT) SketchCanvasPathStyle.ContourLight else SketchCanvasPathStyle.Object) }
+            ObjectOutlineKind.LINE -> if (it.kind == DrawingObjectKind.CONTOUR_LIGHT) {
+                contourLightDisplay(it, objectWalls)?.let { line ->
+                    SketchCanvasPath(listOf(line.start, line.end), style = SketchCanvasPathStyle.ContourLight, inward = line.inward, wallOffsetCm = line.wallOffsetCm)
+                }
+            } else it.axisEndpoints().let { (a, b) -> SketchCanvasPath(listOf(a, b), style = SketchCanvasPathStyle.Object) }
             ObjectOutlineKind.RECTANGLE -> SketchCanvasPath(it.outlineVertices(), true, SketchCanvasPathStyle.Object)
             ObjectOutlineKind.ROUND -> null
         }
@@ -533,7 +542,7 @@ private fun CeilingSketchEditor(
         selection = MeasureSelection(MeasureMode.Side)
     }
 
-    val canEdit = guided == null
+    val canEdit = guided == null && selectingObjectSide == null
     val railTools = listOf(
         ToolItem(ToolKey.Shape, "Фигура", R.drawable.ic_shape, enabled = canEdit),
         ToolItem(ToolKey.Forms, "Формы", R.drawable.ic_forms, enabled = closed && canEdit),
@@ -555,6 +564,7 @@ private fun CeilingSketchEditor(
     )
 
     fun onTool(key: String) {
+        if (selectingObjectSide != null) return
         noteEditorOpen = false
         ellipseEditorOpen = false
         if (key != ToolKey.Layers) layersOpen = false
@@ -619,7 +629,7 @@ private fun CeilingSketchEditor(
 
     ModalNavigationDrawer(
         drawerState = drawerState,
-        gesturesEnabled = orderCeilings.size > 1 || drawerState.isOpen,
+        gesturesEnabled = selectingObjectSide == null && (orderCeilings.size > 1 || drawerState.isOpen),
         drawerContent = {
             CeilingDrawer(
                 open = drawerState.isOpen,
@@ -670,10 +680,11 @@ private fun CeilingSketchEditor(
                     selectedDiagonal = selection?.takeIf { diagonalsVisible && it.mode == MeasureMode.Diagonal }?.let { it.index to it.other },
                     fitKey = fit to panelOpen,
                     zoomRequest = zoomRequest,
-                    selectGeometry = place == Placement.None && guide == null && !(materialsOpen && materialInitialCategory in setOf("profiles", "harpoons")), showDimensions = dimensionsVisible,
+                    selectGeometry = selectingObjectSide != null || (place == Placement.None && guide == null && !(materialsOpen && materialInitialCategory in setOf("profiles", "harpoons"))), showDimensions = dimensionsVisible,
                     onNonVertexInteraction = {},
                     onBlankTap = { point ->
-                        if (choosingDiagonal) cancelDiagonal()
+                        if (selectingObjectSide != null) message = "Коснитесь прямой стороны чертежа"
+                        else if (choosingDiagonal) cancelDiagonal()
                         else if (materialsOpen && materialInitialCategory !in setOf("profiles", "harpoons")) materialTarget = "canvas"
                         else if (!materialsOpen && guided == null) {
                             if (selection != null && place == Placement.None) {
@@ -686,7 +697,7 @@ private fun CeilingSketchEditor(
                         }
                     },
                     objectAt = { point, maxDistance ->
-                        if (selection != null || place != Placement.None) null else visibleObjects.minByOrNull { it.hitDistanceCm(point) }
+                        if (selectingObjectSide != null || selection != null || place != Placement.None) null else visibleObjects.minByOrNull { it.hitDistanceCm(point) }
                             ?.takeIf { it.hitDistanceCm(point) <= maxDistance }?.id
                     },
                     onObjectTap = { id ->
@@ -713,7 +724,9 @@ private fun CeilingSketchEditor(
                         }
                     },
                     onVertexTap = { i ->
-                        if (materialsOpen) {
+                        if (selectingObjectSide != null) {
+                            message = "Коснитесь стороны между углами"
+                        } else if (materialsOpen) {
                             targets.firstOrNull { it.vertexIndex == i }?.let { materialTarget = it.key }
                         } else if (choosingDiagonal) {
                             val first = diagonalStart
@@ -740,6 +753,13 @@ private fun CeilingSketchEditor(
                         }
                     },
                     onSideTap = { i ->
+                        if (selectingObjectSide != null) {
+                            if (objectWalls.any { it.index == i }) {
+                                objectSideSelection = selectingObjectSide!! to i
+                                selectingObjectSide = null
+                                message = null
+                            } else message = "Выберите прямую сторону"
+                        } else {
                         if (choosingDiagonal) cancelDiagonal()
                         if (materialsOpen) {
                             targets.firstOrNull { it.sideStart == i }?.let { materialTarget = it.key }
@@ -750,9 +770,11 @@ private fun CeilingSketchEditor(
                             selection = MeasureSelection(MeasureMode.Side, i)
                             message = null
                         } else { edge = i; vertex = null }
+                        }
                     },
                     onDiagonalTap = { from, to ->
-                        if (closed && !materialsOpen) {
+                        if (selectingObjectSide != null) message = "Коснитесь прямой стороны чертежа"
+                        else if (closed && !materialsOpen) {
                             choosingDiagonal = false
                             diagonalStart = null
                             cutOpen = false
@@ -764,7 +786,7 @@ private fun CeilingSketchEditor(
                             }
                         }
                     },
-                    onVertexDragEnd = if (!materialsOpen && base != null && curvedEdges.isEmpty() && place == Placement.None && selection == null) { i, p ->
+                    onVertexDragEnd = if (selectingObjectSide == null && !materialsOpen && base != null && curvedEdges.isEmpty() && place == Placement.None && selection == null) { i, p ->
                         if (base.canMoveVertex(i)) {
                             saveContour(base.copy(vertices = display.mapIndexed { j, old -> if (i == j) p else old }, fixedGeometry = false))
                         }
@@ -783,10 +805,10 @@ private fun CeilingSketchEditor(
                         tonalElevation = 2.dp,
                     ) {
                         Row {
-                            IconButton(onClick = { cancelDiagonal(); undo() }, enabled = history.canUndo) {
+                            IconButton(onClick = { cancelDiagonal(); undo() }, enabled = selectingObjectSide == null && history.canUndo) {
                                 Icon(painterResource(R.drawable.ic_undo), contentDescription = "Отменить")
                             }
-                            IconButton(onClick = { cancelDiagonal(); undo(true) }, enabled = history.canRedo) {
+                            IconButton(onClick = { cancelDiagonal(); undo(true) }, enabled = selectingObjectSide == null && history.canRedo) {
                                 Icon(painterResource(R.drawable.ic_redo), contentDescription = "Вернуть")
                             }
                         }
@@ -838,7 +860,7 @@ private fun CeilingSketchEditor(
                         }
                     }
                 }
-                if (place == Placement.Note || choosingDiagonal || message != null) {
+                if (place == Placement.Note || choosingDiagonal || selectingObjectSide != null || message != null) {
                     status?.let { text ->
                         Surface(
                             modifier = Modifier.align(Alignment.TopStart).fillMaxWidth(0.65f).padding(8.dp),
@@ -846,7 +868,10 @@ private fun CeilingSketchEditor(
                             color = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp,
                         ) {
-                            Text(text, Modifier.padding(12.dp), color = if (message != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                Text(text, Modifier.weight(1f).padding(12.dp), color = if (message != null) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                                if (selectingObjectSide != null) TextButton({ selectingObjectSide = null; message = null }) { Text("Отмена") }
+                            }
                         }
                     }
                 }
@@ -903,6 +928,7 @@ private fun CeilingSketchEditor(
                         LayerToggle("Углы", anglesVisible) { anglesVisible = it }
                         LayerToggle("Диагонали", diagonalsVisible) { diagonalsVisible = it }
                         LayerToggle("Объекты", objectsVisible) { objectsVisible = it }
+                        LayerToggle("Контурная подсветка", contourLightVisible) { contourLightVisible = it }
                         LayerToggle("Подсказки и пометки", notesVisible) { notesVisible = it }
                         LayerToggle("Перепады", levelsVisible) { levelsVisible = it }
                         LayerToggle("Швы", seamsVisible) { seamsVisible = it }
@@ -1064,7 +1090,7 @@ private fun CeilingSketchEditor(
                         BoxWithConstraints(Modifier.fillMaxWidth().padding(horizontal = 8.dp)) {
                             val titleButton: @Composable (Modifier) -> Unit = { modifier ->
                                 TextButton(
-                                    onClick = { drawerScope.launch { drawerState.open() } },
+                                    onClick = { if (selectingObjectSide == null) drawerScope.launch { drawerState.open() } },
                                     modifier = modifier,
                                     contentPadding = PaddingValues(horizontal = 6.dp, vertical = 4.dp),
                                     colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand),
@@ -1387,9 +1413,13 @@ private fun CeilingSketchEditor(
         }
         ToolDialog.Object -> position?.let { point ->
             val selected = editingObject
-            fun closeObject() { dialog = null; place = Placement.None; editingObject = null }
+            fun closeObject() { dialog = null; place = Placement.None; editingObject = null; selectingObjectSide = null; objectSideSelection = null }
             DrawingObjectEditorDialog(
                 position = point, contour = displayContour, existing = selected, objects = doc.objects, initialKind = objectType,
+                selectingSide = selectingObjectSide,
+                sideSelection = objectSideSelection,
+                onChooseSide = { selectingObjectSide = it; message = null },
+                onConsumeSide = { objectSideSelection = null },
                 onDismiss = ::closeObject,
                 onSave = { edited ->
                     val existing = doc.objects.any { it.id == edited.id }

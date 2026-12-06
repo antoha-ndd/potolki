@@ -74,7 +74,9 @@ data class SketchReferenceMark(val center: Vec2, val foot: Vec2)
 data class SketchCanvasPath(
     val vertices: List<Vec2>,
     val closed: Boolean = false,
-    val style: SketchCanvasPathStyle = SketchCanvasPathStyle.Contour
+    val style: SketchCanvasPathStyle = SketchCanvasPathStyle.Contour,
+    val inward: Vec2? = null,
+    val wallOffsetCm: Double = 0.0,
 )
 
 /** Coordinates are centimeters, with positive Y upwards. Change [fitKey] to refit the drawing. */
@@ -252,7 +254,9 @@ fun SketchCanvas(
         }
         val screen = world.map(projection::toScreen)
         val isClosed = closed && screen.size >= 3
-        val dash = PathEffect.dashPathEffect(floatArrayOf(7f * density, 5f * density))
+        val dash = PathEffect.dashPathEffect(floatArrayOf(10f * density, 6f * density))
+        val dashDot = PathEffect.dashPathEffect(floatArrayOf(12f * density, 4f * density, 2f * density, 4f * density))
+        val dots = PathEffect.dashPathEffect(floatArrayOf(1f * density, 4f * density))
         val labels = mutableListOf<DrawingLabel>()
         val obstacles = mutableListOf<Rect>()
         val lines = mutableListOf<LabelLine>()
@@ -262,7 +266,15 @@ fun SketchCanvas(
             for (index in 0 until count) lines += LabelLine(points[index], points[(index + 1) % points.size])
         }
         addLines(screen, isClosed)
-        extraContours.forEach { addLines(it.vertices.map(projection::toScreen), it.closed) }
+        fun pathPoints(contour: SketchCanvasPath): List<Offset> {
+            val points = contour.vertices.map(projection::toScreen)
+            val inward = contour.inward ?: return points
+            val origin = contour.vertices.firstOrNull() ?: return points
+            val normal = (projection.toScreen(origin + inward) - projection.toScreen(origin)).unit()
+            val shift = contourLightInsetPx((contour.wallOffsetCm * projection.pxPerCm).toFloat(), 8f * density)
+            return points.map { it + normal * shift }
+        }
+        extraContours.forEach { addLines(pathPoints(it), it.closed) }
         drawRect(colors.paper)
         if (screen.isEmpty() && extraContours.isEmpty() && objects.isEmpty() && !emptyHint.isNullOrBlank()) {
             labels += DrawingLabel(emptyHint, listOf(center), colors.ink, 14, LabelPriority.Dimension)
@@ -272,7 +284,7 @@ fun SketchCanvas(
 
         extraContours.forEach { contour ->
             if (contour.vertices.size < 2) return@forEach
-            val path = sketchPath(contour.vertices.map(projection::toScreen), contour.closed)
+            val path = sketchPath(pathPoints(contour), contour.closed)
             val color = when (contour.style) {
                 SketchCanvasPathStyle.Contour -> colors.outline.copy(alpha = 0.72f)
                 SketchCanvasPathStyle.Cutout -> colors.outline
@@ -284,20 +296,20 @@ fun SketchCanvas(
             if (contour.style == SketchCanvasPathStyle.Cutout) drawPath(path, colors.paper)
             val effect = when (contour.style) {
                 SketchCanvasPathStyle.Object, SketchCanvasPathStyle.ContourLight -> null
+                SketchCanvasPathStyle.Seam -> dots
                 SketchCanvasPathStyle.Guide -> PathEffect.dashPathEffect(floatArrayOf(2f * density, 4f * density))
                 else -> dash
             }
-            drawPath(path, color, style = Stroke((if (contour.style == SketchCanvasPathStyle.ContourLight) 4f else 1.6f) * density, pathEffect = effect))
+            drawPath(path, color, style = Stroke((if (contour.style == SketchCanvasPathStyle.ContourLight) 3f else 1.6f) * density, cap = StrokeCap.Round, pathEffect = effect))
         }
         referenceMarks.forEach { mark ->
             val a = projection.toScreen(mark.center)
             val b = projection.toScreen(mark.foot)
             if ((b - a).getDistance() > 2f) {
-                drawLine(colors.focus, a, b, 1.3f * density, pathEffect = dash)
+                drawLine(colors.focus, a, b, 1.3f * density, pathEffect = dashDot)
             }
-            val mid = (a + b) / 2f
-            labels += DrawingLabel("${fmt(mark.center.dist(mark.foot))} см", listOf(mid + Offset(0f, -12f * density), mid + Offset(12f * density, 0f)), colors.focus, 11, LabelPriority.Dimension,
-                outline = colors.focus.copy(alpha = 0.48f))
+            val outward = if ((b - a).getDistance() > 2f) (b - a).normal() else Offset(0f, -1f)
+            drawDimension(a, b, outward, mark.center.dist(mark.foot), true, false, colors, missingMeasurementColor, labels, null)
         }
         if (screen.size >= 2) {
             drawPath(
@@ -545,7 +557,7 @@ private fun DrawScope.drawDimension(
     colors: CanvasColors,
     missingMeasurementColor: Color,
     labels: MutableList<DrawingLabel>,
-    hit: SketchHit,
+    hit: SketchHit?,
     hasProfile: Boolean = false,
 ) {
     val color = if (!measured) missingMeasurementColor else if (!selected && hit is SketchHit.Diagonal) colors.diagonal else colors.ink

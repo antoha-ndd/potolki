@@ -18,6 +18,7 @@ import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -105,7 +106,11 @@ fun DrawingObjectEditorDialog(
     objects: List<DrawingObject> = emptyList(),
     onSaveAll: ((List<DrawingObject>) -> Unit)? = null,
     onPlaceCopy: ((DrawingObject) -> Unit)? = null,
-    initialKind: DrawingObjectKind = DrawingObjectKind.SPOTLIGHT
+    initialKind: DrawingObjectKind = DrawingObjectKind.SPOTLIGHT,
+    selectingSide: Int? = null,
+    sideSelection: Pair<Int, Int>? = null,
+    onChooseSide: (Int) -> Unit = {},
+    onConsumeSide: () -> Unit = {},
 ) {
     val walls = remember(contour) { contour?.objectWalls().orEmpty() }
     val seed = remember(existing, position, initialKind) {
@@ -185,6 +190,23 @@ fun DrawingObjectEditorDialog(
     }
 
     val draft = toObject()
+    LaunchedEffect(sideSelection) {
+        sideSelection?.let { (slot, index) ->
+            val point = draft?.position ?: seedPoint
+            walls.firstOrNull { it.index == index }?.let { next ->
+                if (slot == 1) {
+                    wallIndex = index
+                    distanceFirst = (if (kind.isWallOpening) 0.0 else next.offset(point).coerceAtLeast(0.0)).fieldText()
+                    if (kind.followsWholeWall) width = next.lengthCm.fieldText()
+                    else if (kind.prefersWall && (widthValue ?: 0.0) > next.lengthCm) width = next.lengthCm.fieldText()
+                } else {
+                    secondWallIndex = index
+                    distanceSecond = next.offset(point).coerceAtLeast(0.0).fieldText()
+                }
+            }
+            onConsumeSide()
+        }
+    }
     val seriesCount = copyCount.toIntOrNull()?.takeIf { it in 1..50 }
     val seriesStep = copyX.objectNumber()?.let { dx -> copyY.objectNumber()?.let { dy -> Vec2(dx, dy) } }
     val seriesAngle = if (kind.isWallOpening) 0.0 else copyAngle.objectNumber()
@@ -196,6 +218,7 @@ fun DrawingObjectEditorDialog(
         fitsWallSeries
     } else seriesStep != null && (seriesStep.length() > Vec2.EPS || abs(seriesAngle) > Vec2.EPS)
 
+    if (selectingSide != null) return
     AlertDialog(
         onDismissRequest = { if (page == ObjectEditorPage.COPIES) page = ObjectEditorPage.PARAMETERS else onDismiss() },
         title = { Text(if (page == ObjectEditorPage.COPIES) "Копия · ${kind.displayName}" else if (existing == null) "Добавить объект" else kind.displayName) },
@@ -244,23 +267,11 @@ fun DrawingObjectEditorDialog(
                     }
                     if (!isBatch && walls.size >= 2) {
                         fun wallLabel(index: Int?) = walls.firstOrNull { it.index == index }?.label ?: "Не выбрана"
-                        val wallOptions = walls.map { it.index }
-                        ObjectMenu("Сторона 1", wallLabel(wallIndex), wallOptions, ::wallLabel) { index ->
-                            val point = draft?.position ?: seedPoint
-                            val next = walls.firstOrNull { it.index == index }
-                            wallIndex = index
-                            if (next != null) {
-                                distanceFirst = (if (kind.isWallOpening) 0.0 else next.offset(point).coerceAtLeast(0.0)).fieldText()
-                                if (kind.followsWholeWall) width = next.lengthCm.fieldText()
-                                else if (kind.prefersWall && (widthValue ?: 0.0) > next.lengthCm) width = next.lengthCm.fieldText()
-                            }
-                        }
+                        Text("Сторона 1: ${wallLabel(wallIndex)}")
+                        OutlinedButton({ onChooseSide(1) }, Modifier.fillMaxWidth()) { Text("Выбрать сторону") }
                         ObjectNumberField("До стороны 1 от центра, см", distanceFirst, { distanceFirst = it })
-                        ObjectMenu("Сторона 2", wallLabel(secondWallIndex), wallOptions, ::wallLabel) { index ->
-                            val point = draft?.position ?: seedPoint
-                            secondWallIndex = index
-                            walls.firstOrNull { it.index == index }?.let { distanceSecond = it.offset(point).coerceAtLeast(0.0).fieldText() }
-                        }
+                        Text("Сторона 2: ${wallLabel(secondWallIndex)}")
+                        OutlinedButton({ onChooseSide(2) }, Modifier.fillMaxWidth()) { Text("Выбрать сторону") }
                         ObjectNumberField("До стороны 2 от центра, см", distanceSecond, { distanceSecond = it })
                         if (referencePoint == null) Text("Выберите две непараллельные стороны и укажите расстояния.", color = MaterialTheme.colorScheme.error)
                         else if (draft == null) Text("Проверьте положение центра и длину сторон. Перпендикуляры должны попадать на выбранные стороны.", color = MaterialTheme.colorScheme.error)
