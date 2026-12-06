@@ -99,7 +99,7 @@ internal fun CuttingPanel(
                             }
                         }
                     } else if (section == CutSection.Settings) {
-                        CutSettingsFields(spec, catalog.profiles, onUpdate)
+                        CutSettingsFields(spec, onUpdate)
                     } else if (section == CutSection.Drop) {
                         CeilingDropFields(spec, onUpdate) { section = null }
                     } else if (section == CutSection.Seams) {
@@ -223,18 +223,11 @@ private fun <T> CataloguePicker(
 }
 
 @Composable
-private fun CutSettingsFields(spec: CutSpec, profiles: List<CeilingProfile>, onUpdate: (CutSpec) -> Unit) {
+private fun CutSettingsFields(spec: CutSpec, onUpdate: (CutSpec) -> Unit) {
     var length by remember(spec.alongAllowanceCm) { mutableStateOf(spec.alongAllowanceCm.fieldValue()) }
     var width by remember(spec.acrossAllowanceCm) { mutableStateOf(spec.acrossAllowanceCm.fieldValue()) }
     var gap by remember(spec.gapCm) { mutableStateOf(spec.gapCm.fieldValue()) }
     val focus = LocalFocusManager.current
-    CataloguePicker(spec.profile?.name, "Профиль потолка", profiles.sortedBy { it.name }, { it.name }) {
-        onUpdate(spec.copy(profile = it))
-    }
-    spec.profile?.let { profile ->
-        val gapLabel = profile.minimumGapCm?.let { " · Зазор ${fmt(it)}–${fmt(requireNotNull(profile.maximumGapCm))} см" }.orEmpty()
-        Text("Минимальный опуск ${fmt(profile.minimumDropCm)} см$gapLabel", style = MaterialTheme.typography.bodySmall)
-    }
     ProductionField("Зазор профиля, см", gap, { gap = it })
     ProductionField("Припуск на каждом торце, см", length, { length = it })
     ProductionField("Припуск на каждой кромке, см", width, { width = it })

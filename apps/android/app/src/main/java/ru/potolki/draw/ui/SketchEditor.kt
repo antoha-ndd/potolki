@@ -427,7 +427,7 @@ private fun CeilingSketchEditor(
         Placement.Object -> "Коснитесь места установки объекта"
         Placement.Note -> "Укажите расположение подсказки на чертеже"
         Placement.Cutout -> message ?: "Укажите центр выреза на холсте"
-        Placement.None -> message ?: solved?.problem ?: if (solved?.selfIntersecting == true) "Контур пересекает себя" else when {
+        Placement.None -> message ?: if (choosingDiagonal) "Выберите второй угол для создания диагонали" else solved?.problem ?: if (solved?.selfIntersecting == true) "Контур пересекает себя" else when {
             points.isEmpty() -> "Коснитесь холста, чтобы поставить первую точку"
             !closed && count >= 3 -> "Контур открыт"
             !closed -> "Добавьте следующую вершину"
@@ -476,7 +476,7 @@ private fun CeilingSketchEditor(
     val selectedCornerForDiagonal = diagonalCreationStart(
         activeMeasure, closed, count, curvedEdges.isNotEmpty(), guide != null, place != Placement.None,
     )
-    val panelOpen = layersOpen || noteEditorOpen || materialsOpen || cutOpen || activeMeasure != null
+    val panelOpen = layersOpen || noteEditorOpen || materialsOpen || cutOpen || (activeMeasure != null && !choosingDiagonal)
     val targets = remember(materialsOpen, doc, displayContour, exportReady, cutResult.plan, configuredSeams) {
         if (materialsOpen) materialTargets(doc, displayContour, exportReady, cutResult.plan, configuredSeams) else emptyList()
     }
@@ -669,10 +669,10 @@ private fun CeilingSketchEditor(
                         } else if (choosingDiagonal) {
                             val first = diagonalStart
                             val target = first?.let { diagonalSelection(count, it, i) }
-                            cancelDiagonal()
                             if (target == null) {
-                                message = "Выберите две несоседние вершины"
+                                message = "Выберите второй угол, не соседний с первым"
                             } else {
+                                cancelDiagonal()
                                 selection = target
                                 vertex = null
                                 edge = null
@@ -778,7 +778,7 @@ private fun CeilingSketchEditor(
                         if (!isTablet && panelOpen) Row { zoomControls() } else Column { zoomControls() }
                     }
                 }
-                if (place == Placement.Note || message != null) {
+                if (place == Placement.Note || choosingDiagonal || message != null) {
                     status?.let { text ->
                         Surface(
                             modifier = Modifier.align(Alignment.TopStart).fillMaxWidth(0.65f).padding(8.dp),
