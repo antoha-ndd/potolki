@@ -1584,7 +1584,7 @@ private fun EllipseSizePanel(modifier: Modifier, dimensions: Pair<Double, Double
                 TextButton(onClose) { Text("Закрыть") }
             }
             NumericField(width, { width = it }, if (circle) "Диаметр, см" else "Ширина, см")
-            if (!circle) NumericField(height, { height = it }, "Высота, см")
+            if (!circle) NumericField(height, { height = it }, "Длина, см")
             Button({ if (a != null && b != null) onApply(a, b) }, enabled = a != null && a > 0 && b != null && b > 0, colors = aprioriButtonColors()) { Text("Применить") }
         }
     }
@@ -1621,7 +1621,7 @@ private fun TemplateDialog(close: () -> Unit, create: (String, Double, Double) -
                 "Круг" -> "Диаметр, см"
                 else -> "Ширина, см"
             })
-            if (type == "Прямоугольник" || type == "Эллипс") NumericField(second, { second = it }, "Высота, см")
+            if (type == "Прямоугольник" || type == "Эллипс") NumericField(second, { second = it }, "Длина, см")
             error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
         }
     }, dismissButton = { TextButton(close) { Text("Отмена") } }, confirmButton = {
@@ -1680,12 +1680,17 @@ private fun FormDialog(count: Int, vertex: Int?, edge: Int?, vertexNames: Map<In
                 "Сдвиг стены" -> "Смещение внутрь (+) или наружу (−), см"
                 "Добавить точку" -> "Расстояние от начала стены, см"
                 "Вырез круглый" -> "Диаметр, см"
+                "Вырез прямоугольный", "Вырез эллиптический", "Отдельный прямоугольник" -> "Ширина, см"
                 "Уровень" -> "Высота перепада, см"
                 "АнтиЛинза" -> "L1 · захват по сторонам, см"
                 "ЕвроKraab" -> "Поправка к длине стороны, см"
                 else -> "Размер A, см"
             })
-            if (two) NumericField(second, { second = it }, if (type == "АнтиЛинза") "L2 · глубина от хорды, см" else "Размер B, см")
+            if (two) NumericField(second, { second = it }, when (type) {
+                "АнтиЛинза" -> "L2 · глубина от хорды, см"
+                "Вырез прямоугольный", "Вырез эллиптический", "Отдельный прямоугольник" -> "Длина, см"
+                else -> "Размер B, см"
+            })
             if (type == "АнтиЛинза") Text("Предварительная геометрия. Для раскроя требуется сверка с эталоном.")
             if (type == "ЕвроKraab") Text(
                 "Поправка войдёт в длину стороны для раскроя, контур помещения не меняется. " +
