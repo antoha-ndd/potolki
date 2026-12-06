@@ -382,18 +382,10 @@ private fun CeilingSketchEditor(
         }
         if (updated != contour) saveContour(updated)
         message = null
-        if (!advance) return true
-        if (value == null || item.mode == MeasureMode.Side) {
+        if (advance && value == null) {
             selection = null
             showInitial = false
-            return true
         }
-        var nextTarget = nextUnmeasured(updated, item)
-        if (nextTarget != null && item.mode != MeasureMode.Side && !exportReady &&
-            drawingMeasurements(updated, doc.contours).ready
-        ) nextTarget = null
-        selection = nextTarget
-        if (selection == null) showInitial = false
         return true
     }
     SideEffect {
@@ -631,9 +623,10 @@ private fun CeilingSketchEditor(
                     fitKey = fit to panelOpen,
                     zoomRequest = zoomRequest,
                     selectGeometry = place == Placement.None && guide == null && !(materialsOpen && materialInitialCategory in setOf("profiles", "harpoons")), showDimensions = dimensionsVisible,
-                    onNonVertexInteraction = { if (choosingDiagonal) cancelDiagonal() },
+                    onNonVertexInteraction = {},
                     onBlankTap = { point ->
-                        if (materialsOpen && materialInitialCategory !in setOf("profiles", "harpoons")) materialTarget = "canvas"
+                        if (choosingDiagonal) cancelDiagonal()
+                        else if (materialsOpen && materialInitialCategory !in setOf("profiles", "harpoons")) materialTarget = "canvas"
                         else if (!materialsOpen && guided == null) {
                             if (selection != null && place == Placement.None) {
                                 selection = null
@@ -691,6 +684,7 @@ private fun CeilingSketchEditor(
                         }
                     },
                     onSideTap = { i ->
+                        if (choosingDiagonal) cancelDiagonal()
                         if (materialsOpen) {
                             targets.firstOrNull { it.sideStart == i }?.let { materialTarget = it.key }
                         } else if (closed && i !in curvedEdges) {
@@ -748,13 +742,13 @@ private fun CeilingSketchEditor(
                         tonalElevation = 2.dp,
                     ) {
                         val zoomControls: @Composable () -> Unit = {
-                            IconButton({ cancelDiagonal(); zoomRequest = ((zoomRequest?.first ?: 0) + 1) to 1.25f }) {
+                            IconButton({ zoomRequest = ((zoomRequest?.first ?: 0) + 1) to 1.25f }) {
                                 Text("+", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "Увеличить масштаб" })
                             }
-                            IconButton({ cancelDiagonal(); zoomRequest = ((zoomRequest?.first ?: 0) + 1) to (1f / 1.25f) }) {
+                            IconButton({ zoomRequest = ((zoomRequest?.first ?: 0) + 1) to (1f / 1.25f) }) {
                                 Text("−", style = MaterialTheme.typography.headlineSmall, modifier = Modifier.semantics { contentDescription = "Уменьшить масштаб" })
                             }
-                            IconButton({ cancelDiagonal(); fit++ }) {
+                            IconButton({ fit++ }) {
                                 Icon(painterResource(R.drawable.ic_fit), contentDescription = "Вписать чертёж")
                             }
                             if (selectedCornerForDiagonal != null) {
@@ -970,8 +964,7 @@ private fun CeilingSketchEditor(
                     val touchPosition = editorCoordinates?.takeIf { it.isAttached }?.localToRoot(down.position)
                     if (choosingDiagonal && touchPosition != null) {
                         val onCanvas = canvasBounds?.contains(touchPosition) == true
-                        val onOtherControl = historyControlBounds?.contains(touchPosition) == true ||
-                            (canvasControlBounds?.contains(touchPosition) == true && diagonalButtonBounds?.contains(touchPosition) != true)
+                        val onOtherControl = historyControlBounds?.contains(touchPosition) == true
                         if (!onCanvas || onOtherControl) cancelDiagonal()
                     }
                 }

@@ -40,7 +40,7 @@ internal fun SideProfilePicker(
             Text("$title · ${target.title}", Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
             IconButton(onClose) { Icon(painterResource(R.drawable.ic_close), "Закрыть выбор") }
         }
-        ProductionField(when (category) { "profiles" -> "Поиск профиля"; "fabrics" -> "Поиск полотна"; else -> "Поиск гарпуна" }, query, { query = it }, numeric = false)
+        ProductionField(when (category) { "profiles" -> "Поиск профиля"; "fabrics" -> "Поиск полотна"; else -> "Поиск гарпуна" }, query, { query = it }, numeric = false, clearable = true)
         LazyColumn(Modifier.fillMaxWidth().weight(1f), contentPadding = PaddingValues(vertical = 8.dp),
             verticalArrangement = Arrangement.spacedBy(4.dp)) {
             if (matches.isEmpty()) item { Text(when (category) { "profiles" -> "Профили не найдены"; "fabrics" -> "Полотна не найдены"; else -> "Гарпуны не найдены" }) }

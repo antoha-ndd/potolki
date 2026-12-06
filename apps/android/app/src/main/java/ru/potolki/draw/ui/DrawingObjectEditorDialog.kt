@@ -256,14 +256,13 @@ fun DrawingObjectEditorDialog(
                     if (isBatch) Text(if (freeWalls.isEmpty()) "Свободных стен нет" else "Свободных стен: ${freeWalls.size}")
                     val widthLabel = when {
                         outline == ObjectOutlineKind.ROUND -> "Диаметр, см"
-                        kind.isWallOpening -> "Ширина проёма, см"
                         else -> "Длина, см"
                     }
                     Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                         if (!isBatch) ObjectNumberField(widthLabel, width, { width = it }, Modifier.weight(1f),
                             error = wall != null && kind.prefersWall && widthValue != null && widthValue > wall.lengthCm + DIMENSION_PRECISION_CM)
                         if (outline != ObjectOutlineKind.ROUND) {
-                            ObjectNumberField(if (kind.isWallOpening) "Глубина, см" else "Ширина, см", depth, { depth = it }, Modifier.weight(1f))
+                            ObjectNumberField("Ширина, см", depth, { depth = it }, Modifier.weight(1f))
                         }
                     }
                     if (kind == DrawingObjectKind.CORNICE) ObjectNumberField("Глубина карниза, см", corniceDrop, { corniceDrop = it })

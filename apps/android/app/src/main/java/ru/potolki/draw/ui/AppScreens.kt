@@ -114,6 +114,8 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
     var creationError by remember { mutableStateOf<String?>(null) }
     var warningAcknowledged by remember { mutableStateOf(false) }
     var route by remember { mutableStateOf<Route>(Route.Orders()) }
+    var unsavedEditor by remember { mutableStateOf(false) }
+    var pendingNavigation by remember { mutableStateOf<Route?>(null) }
 
     val blocked = store.lastProjectLoad?.preservedRejectedCopy == true && !warningAcknowledged
     fun persist(next: Project) {
@@ -137,7 +139,7 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
 
     var menuExpanded by rememberSaveable { mutableStateOf(false) }
     fun navigate(target: Route) {
-        route = target
+        if (unsavedEditor) pendingNavigation = target else route = target
     }
     fun toggleMenu() { menuExpanded = !menuExpanded }
 
@@ -186,7 +188,8 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                     )
                     is Route.Clients -> ClientsScreen(
                         directory = project.clients,
-                        onSaveClient = { client -> persist(project.saveClient(client)) },
+                        onDirtyChanged = { unsavedEditor = it },
+                        onSaveClient = { client -> if (blocked) error("Сохранение недоступно"); persist(project.saveClient(client)) },
                         onDeleteClient = { id -> persist(project.removeClient(id)) },
                         onOpenClientOrders = { id -> navigate(Route.Orders(clientFilterId = id)) },
                     )
@@ -225,13 +228,12 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
             } else {
                 OrderScreen(
                     order = order,
-                    client = project.clientOf(order),
+                    onDirtyChanged = { unsavedEditor = it },
                     directory = project.clients,
                     onBack = { route = Route.Orders() },
-                    onOrderChange = { persist(project.save(it)) },
+                    onOrderChange = { if (blocked) error("Сохранение недоступно"); persist(project.save(it)) },
                     onOpenCeiling = { ceilingId -> route = Route.CeilingRoute(order.id, ceilingId) },
-                    onClientSelected = { id -> persist(project.save(order.withSelectedClient(project.clients.find(id)))) },
-                    onClientSaved = { saved -> persist(project.save(order.withSelectedClient(saved)).saveClient(saved)) },
+                    onClientSaved = { saved -> if (blocked) error("Сохранение недоступно"); persist(project.saveClient(saved)) },
                     onOpenClientOrders = { id -> navigate(Route.Orders(clientFilterId = id)) },
                 )
             }
@@ -256,6 +258,7 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
     }
         }
     }
+    Box(Modifier.fillMaxSize()) {
     if (compact) {
         Column(Modifier.fillMaxSize().navigationBarsPadding()) {
             screen(Modifier.weight(1f))
@@ -266,6 +269,18 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
             AppDrawer(current = route, expanded = menuExpanded, onToggle = ::toggleMenu, onNavigate = ::navigate)
         }
         screen(Modifier.weight(1f))
+    }
+    pendingNavigation?.let { target ->
+        Surface(Modifier.align(Alignment.TopCenter).statusBarsPadding().padding(8.dp), color = MaterialTheme.colorScheme.errorContainer, shape = MaterialTheme.shapes.medium, tonalElevation = 4.dp) {
+            Column(Modifier.padding(12.dp)) {
+                Text("Есть несохранённые изменения. Сохраните их перед переходом или отмените изменения.")
+                Row {
+                    TextButton({ pendingNavigation = null }) { Text("Остаться") }
+                    TextButton({ pendingNavigation = null; unsavedEditor = false; route = target }) { Text("Не сохранять") }
+                }
+            }
+        }
+    }
     }
 }
 
@@ -348,6 +363,7 @@ internal fun TopLevelHeader(
 @Composable
 private fun ClientsScreen(
     directory: ClientDirectory,
+    onDirtyChanged: (Boolean) -> Unit,
     onSaveClient: (Client) -> Unit,
     onDeleteClient: (String) -> Unit,
     onOpenClientOrders: (String) -> Unit,
@@ -361,6 +377,7 @@ private fun ClientsScreen(
     // Стабильный черновик нового клиента: id не меняется при каждой рекомпозиции.
     val newDraft = remember(adding) { if (adding) Client() else null }
     val draft = editing ?: newDraft
+    if (draft == null) SideEffect { onDirtyChanged(false) }
 
     Box(Modifier.fillMaxSize()) {
         Column(Modifier.fillMaxSize().statusBarsPadding()) {
@@ -377,6 +394,7 @@ private fun ClientsScreen(
                         { query = it.take(60) },
                         Modifier.weight(1f),
                         placeholder = { Text("Имя, ИНН, телефон…") },
+                        trailingIcon = if (query.isNotEmpty()) ({ SearchClearButton { query = "" } }) else null,
                         singleLine = true,
                         leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant) }, colors = aprioriTextFieldColors(),
                     )
@@ -388,12 +406,12 @@ private fun ClientsScreen(
                 ClientEditorPanel(
                     client = draft,
                     directory = directory,
+                    onDirtyChanged = onDirtyChanged,
                     isNew = editing == null,
-                    onSave = { saved -> editing = null; adding = false; onSaveClient(saved) },
+                    onSave = { saved -> onSaveClient(saved); editing = null; adding = false },
                     onCancel = { editing = null; adding = false },
                     onOpenOrders = editing?.let { { onOpenClientOrders(it.id) } },
-                    modifier = Modifier.weight(1f, fill = false).imePadding()
-                        .verticalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f, fill = false).imePadding().padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             } else {
                 if (found.isEmpty()) {
@@ -1044,19 +1062,31 @@ private fun OrderActions(order: Order, canDelete: Boolean, onArchive: () -> Unit
 @Composable
 private fun OrderScreen(
     order: Order,
-    client: Client?,
+    onDirtyChanged: (Boolean) -> Unit,
     directory: ClientDirectory,
     onBack: () -> Unit,
     onOrderChange: (Order) -> Unit,
     onOpenCeiling: (String) -> Unit,
-    onClientSelected: (String?) -> Unit,
     onClientSaved: (Client) -> Unit,
     onOpenClientOrders: (String) -> Unit,
 ) {
     var tab by remember(order.id) { mutableIntStateOf(0) }
+    var draftOrder by remember(order.id) { mutableStateOf(order) }
+    var leaveRequested by remember(order.id) { mutableStateOf(false) }
+    var saveError by remember(order.id) { mutableStateOf<String?>(null) }
+    val dirty = draftOrder != order
+    DisposableEffect(order.id) { onDispose { onDirtyChanged(false) } }
+    val selectedClient = directory.find(draftOrder.clientId)
+    fun saveOrder(): Boolean = runCatching { onOrderChange(draftOrder) }.fold(
+        onSuccess = { saveError = null; true },
+        onFailure = { saveError = "Не удалось сохранить заказ. Попробуйте ещё раз."; false },
+    )
+    fun requestBack() { if (dirty) leaveRequested = true else onBack() }
     var choosingAddress by remember(order.id) { mutableStateOf(false) }
     var editingClient by remember(order.id) { mutableStateOf<Client?>(null) }
-    val measurements = remember(order.ceilings) { OrderMeasurements(order.ceilings) }
+    if (editingClient == null) SideEffect { onDirtyChanged(dirty) }
+    BackHandler(enabled = editingClient == null && !choosingAddress) { requestBack() }
+    val measurements = remember(draftOrder.ceilings) { OrderMeasurements(draftOrder.ceilings) }
 
     editingClient?.let { draft ->
         BackHandler { editingClient = null }
@@ -1069,12 +1099,12 @@ private fun OrderScreen(
                 ClientEditorPanel(
                     client = draft,
                     directory = directory,
+                    onDirtyChanged = { onDirtyChanged(dirty || it) },
                     isNew = directory.find(draft.id) == null,
-                    onSave = { saved -> editingClient = null; onClientSaved(saved) },
+                    onSave = { saved -> onClientSaved(saved); draftOrder = draftOrder.withSelectedClient(saved); editingClient = null },
                     onCancel = { editingClient = null },
                     onOpenOrders = if (directory.find(draft.id) != null) ({ onOpenClientOrders(draft.id) }) else null,
-                    modifier = Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 4.dp),
+                    modifier = Modifier.weight(1f, fill = false).padding(horizontal = 12.dp, vertical = 4.dp),
                 )
             }
         }
@@ -1090,10 +1120,10 @@ private fun OrderScreen(
                     Text("Адрес заказа", style = MaterialTheme.typography.titleLarge)
                 }
                 AddressEditor(
-                    current = order.address,
-                    client = client,
-                    onSave = { onOrderChange(order.copy(address = it)) },
-                    onAddAddress = { address -> client?.let { onClientSaved(it.copy(addresses = it.addresses + address)) } },
+                    current = draftOrder.address,
+                    client = selectedClient,
+                    onSave = { draftOrder = draftOrder.copy(address = it) },
+                    onAddAddress = { address -> selectedClient?.let { onClientSaved(it.copy(addresses = it.addresses + address)) } },
                     onDone = { choosingAddress = false },
                 )
             }
@@ -1104,16 +1134,27 @@ private fun OrderScreen(
     Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         Column(Modifier.widthIn(max = 1240.dp).fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
             Row(Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onBack, contentPadding = PaddingValues(horizontal = 4.dp), colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказы") }
+                TextButton(::requestBack, contentPadding = PaddingValues(horizontal = 4.dp), colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказы") }
+                Spacer(Modifier.weight(1f))
+                Button({ if (saveOrder()) leaveRequested = false }, enabled = dirty, colors = ButtonDefaults.buttonColors(containerColor = PotolkiTheme.app.onBrand, contentColor = PotolkiTheme.app.brand)) { Text("Сохранить") }
+            }
+            if (leaveRequested || saveError != null) {
+                Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                    Text(saveError ?: "В заказе есть несохранённые изменения.", color = MaterialTheme.colorScheme.error)
+                    if (leaveRequested) Row {
+                        TextButton({ leaveRequested = false }) { Text("Остаться") }
+                        TextButton({ onBack() }) { Text("Не сохранять") }
+                    }
+                }
             }
             TabRow(selectedTabIndex = tab, containerColor = PotolkiTheme.drawingPanels.header) {
                 Tab(tab == 0, { tab = 0 }, text = { Text("Данные заказа") })
                 Tab(tab == 1, { tab = 1 }, text = { Text("Потолки") })
             }
             if (tab == 0) {
-                DataPanel(order, measurements, client, directory, onOrderChange, onClientSelected, { editingClient = it }, { choosingAddress = true }, Modifier.weight(1f).padding(horizontal = 12.dp))
+                DataPanel(draftOrder, measurements, selectedClient, directory, { draftOrder = it }, { id -> draftOrder = draftOrder.withSelectedClient(directory.find(id)) }, { editingClient = it }, { choosingAddress = true }, Modifier.weight(1f).padding(horizontal = 12.dp))
             } else {
-                CeilingsPanel(order, measurements, onOrderChange, onOpenCeiling, Modifier.weight(1f).padding(horizontal = 12.dp))
+                CeilingsPanel(draftOrder, measurements, { draftOrder = it }, { id -> if (!dirty || saveOrder()) onOpenCeiling(id) }, Modifier.weight(1f).padding(horizontal = 12.dp))
             }
         }
     }
@@ -1555,6 +1596,7 @@ private fun ClientSelectionPanel(
             OutlinedTextField(
                 query, { query = it.take(80) }, Modifier.fillMaxWidth(), singleLine = true,
                 label = { Text("Имя, ИНН или телефон", maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                trailingIcon = if (query.isNotEmpty()) ({ SearchClearButton { query = "" } }) else null,
                 leadingIcon = { Icon(painterResource(R.drawable.ic_search), contentDescription = null) },
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
                 keyboardActions = KeyboardActions(onSearch = { focus.clearFocus() }), colors = aprioriTextFieldColors(),
@@ -1607,6 +1649,7 @@ private fun ClientChoice(name: String, contact: String, selected: Boolean, onCli
 private fun ClientEditorPanel(
     client: Client,
     directory: ClientDirectory,
+    onDirtyChanged: (Boolean) -> Unit,
     isNew: Boolean,
     onSave: (Client) -> Unit,
     onCancel: () -> Unit,
@@ -1634,19 +1677,39 @@ private fun ClientEditorPanel(
         phone = phone.trim(), email = email.trim(), addresses = addresses.filter { it.address.isNotBlank() }.map { it.copy(address = it.address.trim()) },
     )
     val draft = edited()
-    val duplicate = findMatchingClient(directory, draft)
+    val duplicate = findNewMatchingClient(directory, if (isNew) null else client, draft)
     val duplicateAddresses = hasNewDuplicateAddresses(client.addresses, draft.addresses)
+    val dirty = draft != client
+    SideEffect { onDirtyChanged(dirty) }
+    DisposableEffect(client.id) { onDispose { onDirtyChanged(false) } }
+    var leaving by remember(client.id) { mutableStateOf(false) }
+    var saveError by remember(client.id) { mutableStateOf<String?>(null) }
+    fun cancelEditing() { if (dirty) leaving = true else onCancel() }
+    BackHandler { cancelEditing() }
 
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = MaterialTheme.colorScheme.surface,
         shape = MaterialTheme.shapes.medium,
     ) {
-        Column(Modifier.padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                 Text(if (isNew) "Новый клиент" else "Данные клиента", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge)
-                TextButton(onCancel) { Text("Отмена") }
+                TextButton(::cancelEditing) { Text("Отмена") }
+                Button({
+                    runCatching { onSave(draft) }.onFailure { saveError = "Не удалось сохранить клиента. Попробуйте ещё раз." }
+                }, enabled = draft.isComplete && duplicate == null && !duplicateAddresses, colors = aprioriButtonColors()) { Text("Сохранить") }
             }
+            if (leaving || saveError != null) {
+                Column(Modifier.fillMaxWidth().padding(horizontal = 14.dp)) {
+                    Text(saveError ?: "Изменения клиента не сохранены.", color = MaterialTheme.colorScheme.error)
+                    if (leaving) Row {
+                        TextButton({ leaving = false }) { Text("Остаться") }
+                        TextButton(onCancel) { Text("Не сохранять") }
+                    }
+                }
+            }
+            Column(Modifier.weight(1f, fill = false).verticalScroll(rememberScrollState()).padding(14.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
             TabRow(selectedTabIndex = clientTab) {
                 Tab(selected = clientTab == 0, onClick = { clientTab = 0 }, text = { Text("Основная") })
                 Tab(selected = clientTab == 1, onClick = { clientTab = 1 }, text = { Text("Адреса") })
@@ -1701,12 +1764,7 @@ private fun ClientEditorPanel(
                 Text("Адреса клиента повторяются. Удалите или измените повторяющийся адрес.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
             }
 
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Button({ onSave(draft) }, enabled = draft.isComplete && duplicate == null && !duplicateAddresses, colors = aprioriButtonColors()) { Text("Сохранить") }
-                Spacer(Modifier.weight(1f))
-                if (onOpenOrders != null) {
-                    TextButton(onOpenOrders) { Text("Заказы клиента →") }
-                }
+            if (onOpenOrders != null) TextButton({ if (dirty) saveError = "Сначала сохраните изменения клиента." else onOpenOrders() }) { Text("Заказы клиента →") }
             }
         }
     }
@@ -1775,7 +1833,7 @@ private fun AddCeilingDialog(close: () -> Unit, create: (String) -> Unit) {
                     FilterChip(!commercial, { commercial = false }, { Text("Частное") })
                     FilterChip(commercial, { commercial = true }, { Text("Коммерческое") })
                 }
-                OutlinedTextField(query, { query = it.take(40) }, label = { Text("Поиск названия") }, singleLine = true, colors = aprioriTextFieldColors())
+                OutlinedTextField(query, { query = it.take(40) }, label = { Text("Поиск названия") }, trailingIcon = if (query.isNotEmpty()) ({ SearchClearButton { query = "" } }) else null, singleLine = true, colors = aprioriTextFieldColors())
                 if (names.isEmpty()) {
                     Text("Нет подходящего названия", style = MaterialTheme.typography.bodySmall)
                 } else {

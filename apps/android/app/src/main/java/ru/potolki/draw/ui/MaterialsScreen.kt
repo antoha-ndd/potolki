@@ -62,15 +62,21 @@ internal val catalogCategoryIcons = mapOf(
 )
 
 @Composable
-internal fun ProductionField(label: String, value: String, onChange: (String) -> Unit, numeric: Boolean = true, readOnly: Boolean = false) {
+internal fun ProductionField(label: String, value: String, onChange: (String) -> Unit, numeric: Boolean = true, readOnly: Boolean = false, clearable: Boolean = false) {
     OutlinedTextField(
         value, { onChange(it.take(if (numeric) 18 else 80)) },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
         singleLine = true,
         readOnly = readOnly,
+        trailingIcon = if (clearable && value.isNotEmpty()) ({ SearchClearButton { onChange("") } }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text), colors = aprioriTextFieldColors(),
     )
+}
+
+@Composable
+internal fun SearchClearButton(onClear: () -> Unit) {
+    IconButton(onClick = onClear) { Icon(painterResource(R.drawable.ic_close), contentDescription = "Очистить поиск") }
 }
 
 @Composable
@@ -206,6 +212,7 @@ internal fun MaterialCatalogContent(
                                 OutlinedTextField(
                                     query, { query = it.take(80) }, modifier = Modifier.weight(1f),
                                     label = { Text(if (narrowSearch) "Поиск" else "Поиск по названию или артикулу") },
+                                    trailingIcon = if (query.isNotEmpty()) ({ SearchClearButton { query = "" } }) else null,
                                     singleLine = true, colors = aprioriTextFieldColors(),
                                 )
                                 Button(

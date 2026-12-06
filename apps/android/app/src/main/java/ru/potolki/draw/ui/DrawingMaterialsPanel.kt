@@ -148,7 +148,7 @@ internal fun DrawingMaterialsPanel(
                                 }
                             }
                         }
-                        ProductionField("Название или артикул", query, { query = it }, numeric = false)
+                        ProductionField("Название или артикул", query, { query = it }, numeric = false, clearable = true)
                     }
                     if (matches.isEmpty()) item { Text("Подходящих позиций не найдено") }
                     items(matches, key = { "product:" + it.id }) { product ->

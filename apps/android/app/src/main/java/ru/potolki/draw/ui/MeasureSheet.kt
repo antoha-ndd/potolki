@@ -203,7 +203,7 @@ internal fun MeasureSheet(
                     onPress = { confirmation = null; keypad = keypad.press(it) },
                     onAccept = {
                         keypad.value(angular)?.let { accepted ->
-                            if (onCommit(accepted)) keypad = KeypadState.empty()
+                            onCommit(accepted)
                         }
                     },
                     acceptEnabled = value != null,
