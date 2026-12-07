@@ -1266,7 +1266,8 @@ private fun CeilingSketchEditor(
             } else if (cutOpen) {
                 CuttingPanel(
                     modifier, cutSpec, cutResult, exportReady, cutReady, installation, productionObjects,
-                    doc.levels, display.firstOrNull(), catalog, onCatalogSave,
+                    doc.levels, display.firstOrNull(), catalog, doc,
+                    onDocumentUpdate = { commit(it) },
                     onUpdate = { commit(doc.copy(cutSpec = it)) },
                     onObjectUpdate = { updated ->
                         commit(doc.copy(objects = doc.objects.map {

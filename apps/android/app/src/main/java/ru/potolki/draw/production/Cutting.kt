@@ -43,6 +43,8 @@ data class CutSpec(
     val dropCm: Double? = null,
     val gapCm: Double? = null,
     val manual: ManualSeams? = null,
+    val materials: List<MaterialAssignment> = emptyList(),
+    val clearedMaterials: Set<String> = emptySet(),
 )
 
 internal data class CutStrip(val widthCm: Double, val lengthCm: Double)

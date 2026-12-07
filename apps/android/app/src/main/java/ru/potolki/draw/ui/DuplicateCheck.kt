@@ -53,3 +53,10 @@ internal fun findMatchingClient(directory: ClientDirectory, client: Client): Cli
         samePhone || sameEmail || samePerson || sameInn || sameCompany
     }
 }
+
+internal fun findNewMatchingClient(directory: ClientDirectory, original: Client?, edited: Client): Client? =
+    directory.clients.firstOrNull { existing ->
+        val one = ClientDirectory(listOf(existing))
+        findMatchingClient(one, edited) != null &&
+            (original == null || findMatchingClient(one, original) == null)
+    }

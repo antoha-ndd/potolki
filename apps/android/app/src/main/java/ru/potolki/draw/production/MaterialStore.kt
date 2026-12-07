@@ -47,6 +47,12 @@ internal fun catalogToJson(catalog: MaterialCatalog): JSONObject = JSONObject()
     .put("details", JSONObject().apply { catalog.details.forEach { (id, fields) -> put(id, JSONObject(fields)) } })
 
 internal fun CutSpec.toJson(): JSONObject = JSONObject()
+    .put("clearedMaterials", JSONArray(clearedMaterials.toList()))
+    .put("materials", JSONArray(materials.map { row ->
+        JSONObject().put("target", row.target).put("id", row.product.id)
+            .put("category", row.product.category).put("name", row.product.name)
+            .put("unit", row.product.unit).put("article", row.product.article).put("quantity", row.quantity)
+    }))
     .put("fabric", fabric?.toJson())
     .put("profile", profile?.toJson())
     .put("alongAllowance", alongAllowanceCm)
@@ -58,6 +64,12 @@ internal fun CutSpec.toJson(): JSONObject = JSONObject()
     })
 
 internal fun JSONObject.toCutSpec(): CutSpec = CutSpec(
+    clearedMaterials = optJSONArray("clearedMaterials")?.let { array -> (0 until array.length()).map { array.getString(it) }.toSet() } ?: emptySet(),
+    materials = optJSONArray("materials").readObjects { row ->
+        MaterialAssignment(row.getString("target"), MaterialProduct(row.getString("id"), row.getString("category"),
+            row.getString("name"), row.getString("unit"), row.optString("article")),
+            row.optDouble("quantity").takeIf { it.isFinite() && it > 0 })
+    },
     fabric = optJSONObject("fabric")?.toFabric(),
     profile = optJSONObject("profile")?.toProfile(),
     alongAllowanceCm = optDouble("alongAllowance", 0.0),

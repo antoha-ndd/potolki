@@ -30,14 +30,13 @@ data class Order(
     /** Заказ в архиве: по умолчанию скрыт из списка, виден только с фильтром «Архив». */
     val archived: Boolean = false,
     val ceilings: List<DrawingDocument> = listOf(DrawingDocument(title = "Потолок 1")),
-    val activeCeilingId: String = ceilings.first().id,
+    val activeCeilingId: String = ceilings.firstOrNull()?.id.orEmpty(),
     val numberDeviceCode: String = "",
     val numberPrefix: String = "",
     val numberDisplay: String = "",
 ) {
     init {
-        require(ceilings.isNotEmpty()) { "У заказа должен быть хотя бы один потолок" }
-        require(ceilings.any { it.id == activeCeilingId }) { "Активный потолок отсутствует" }
+        require(if (ceilings.isEmpty()) activeCeilingId.isEmpty() else ceilings.any { it.id == activeCeilingId }) { "Активный потолок отсутствует" }
     }
 
     val current: DrawingDocument get() = ceilings.first { it.id == activeCeilingId }

@@ -504,7 +504,7 @@ internal object ProjectJson {
                     val item = rawCeilings.optJSONObject(position) ?: continue
                     runCatching { with(DrawingLibraryJson) { item.toDrawing() } }.onSuccess { ceilings += it }
                 }
-                if (ceilings.isEmpty()) throw JSONException("заказ без потолков")
+                if (rawCeilings.length() > 0 && ceilings.isEmpty()) throw JSONException("нет читаемых потолков")
                 val active = entry.optString("activeCeilingId")
                 Order(
                     id = entry.getString("id"),
@@ -521,7 +521,7 @@ internal object ProjectJson {
                     installDate = entry.optString("installDate"),
                     archived = entry.optBoolean("archived", false),
                     ceilings = ceilings,
-                    activeCeilingId = ceilings.firstOrNull { it.id == active }?.id ?: ceilings.first().id,
+                    activeCeilingId = ceilings.firstOrNull { it.id == active }?.id ?: ceilings.firstOrNull()?.id.orEmpty(),
                 )
             }.onSuccess { orders += it }
         }

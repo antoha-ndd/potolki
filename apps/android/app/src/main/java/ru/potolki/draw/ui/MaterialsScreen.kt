@@ -17,6 +17,8 @@ import ru.potolki.draw.production.MaterialCatalog
 import ru.potolki.draw.production.CatalogItem
 import ru.potolki.draw.production.catalogFields
 import ru.potolki.draw.production.validCatalogPrice
+import ru.potolki.draw.R
+import androidx.compose.ui.res.painterResource
 import java.util.UUID
 import java.time.Instant
 import java.time.ZoneOffset
@@ -29,7 +31,7 @@ internal fun Double?.fieldValue(): String = this?.toString()?.removeSuffix(".0")
 
 internal val Fabric.label: String get() = "$article · $finish · ${fmt(rollWidthCm)} см"
 
-private val catalogCategories = listOf(
+internal val catalogCategories = listOf(
     "fabrics" to "Полотна", "profiles" to "Профили", "fasteners" to "Крепёж",
     "platforms" to "Закладные и платформы", "rings" to "Термокольца и рамки",
     "lighting" to "Светильники и люстры", "light_systems" to "Световые и трековые системы", "curtains" to "Карнизы и комплектующие",
@@ -38,13 +40,26 @@ private val catalogCategories = listOf(
     "consumables" to "Расходные материалы", "other" to "Прочее",
 )
 
+internal val catalogCategoryIcons = mapOf(
+    "fabrics" to R.drawable.ic_catalog_fabric, "profiles" to R.drawable.ic_catalog_profile,
+    "fasteners" to R.drawable.ic_catalog_fastener, "platforms" to R.drawable.ic_catalog_platform,
+    "rings" to R.drawable.ic_catalog_ring, "lighting" to R.drawable.ic_catalog_light,
+    "light_systems" to R.drawable.ic_catalog_track, "curtains" to R.drawable.ic_catalog_curtain,
+    "inserts" to R.drawable.ic_catalog_insert, "harpoons" to R.drawable.ic_catalog_harpoon,
+    "pipes" to R.drawable.ic_catalog_pipe, "ventilation" to R.drawable.ic_catalog_vent,
+    "consumables" to R.drawable.ic_catalog_consumable, "other" to R.drawable.ic_catalog_box,
+)
+
 @Composable
-internal fun ProductionField(label: String, value: String, onChange: (String) -> Unit, numeric: Boolean = true) {
+internal fun ProductionField(label: String, value: String, onChange: (String) -> Unit, numeric: Boolean = true, clearable: Boolean = false) {
     OutlinedTextField(
         value, { onChange(it.take(if (numeric) 18 else 80)) },
         modifier = Modifier.fillMaxWidth(),
         label = { Text(label) },
         singleLine = true,
+        trailingIcon = if (clearable && value.isNotEmpty()) ({ IconButton({ onChange("") }) {
+            Icon(painterResource(R.drawable.ic_close), contentDescription = "Очистить поиск")
+        } }) else null,
         keyboardOptions = KeyboardOptions(keyboardType = if (numeric) KeyboardType.Decimal else KeyboardType.Text), colors = aprioriTextFieldColors(),
     )
 }

@@ -105,6 +105,11 @@ internal sealed interface Route {
 
 internal fun showMainMenu(current: Route): Boolean = current !is Route.CeilingRoute && current !is Route.PhotoFullscreen
 
+internal fun Order.withSelectedClient(client: Client?): Order {
+    val singleAddress = client?.addresses?.singleOrNull()?.address?.trim()?.takeIf { it.isNotEmpty() }
+    return copy(clientId = client?.id, address = if (client?.id != clientId && singleAddress != null) singleAddress else address)
+}
+
 /** The app shell: it owns the project and routes between the sections and screens. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -363,7 +368,7 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                             loadError = photoLoadError,
                         )
                     },
-                    onClientSelected = { id -> persist(project.save(order.copy(clientId = id))) },
+                    onClientSelected = { id -> persist(project.save(order.withSelectedClient(project.clients.find(id)))) },
                     onClientSaved = { saved -> persist(project.save(order.copy(clientId = saved.id)).saveClient(saved)) },
                     onOpenClientOrders = { id -> navigate(Route.Orders(clientFilterId = id)) },
                 )
