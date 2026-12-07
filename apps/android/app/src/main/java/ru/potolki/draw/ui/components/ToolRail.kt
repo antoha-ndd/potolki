@@ -23,6 +23,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.painterResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -55,25 +57,26 @@ fun ToolRail(
         modifier = modifier
             .width(if (showLabels) 150.dp else Sizes.railWidth)
             .fillMaxHeight()
-            .background(PotolkiTheme.drawingPanels.toolbar)
-            .verticalScroll(rememberScrollState()),
+            .background(PotolkiTheme.drawingPanels.toolbar),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         Spacer(Modifier.height(8.dp))
-        androidx.compose.material3.TextButton(onClick = onToggleLabels) {
-            Text(if (showLabels) "‹ Скрыть" else "›", maxLines = 1)
-        }
-        tools.forEachIndexed { index, tool ->
-            RailButton(tool, onTool, showLabels)
-            if (index in separatorsAfter) {
-                Box(
-                    Modifier
-                        .width(32.dp)
-                        .height(1.dp)
-                        .background(MaterialTheme.colorScheme.outline),
-                )
-                Spacer(Modifier.height(4.dp))
+        Column(Modifier.weight(1f).fillMaxWidth().verticalScroll(rememberScrollState()), horizontalAlignment = Alignment.CenterHorizontally) {
+            tools.forEachIndexed { index, tool ->
+                RailButton(tool, onTool, showLabels)
+                if (index in separatorsAfter) {
+                    Box(
+                        Modifier
+                            .width(32.dp)
+                            .height(1.dp)
+                            .background(MaterialTheme.colorScheme.outline),
+                    )
+                    Spacer(Modifier.height(4.dp))
+                }
             }
+        }
+        androidx.compose.material3.TextButton(onClick = onToggleLabels, modifier = Modifier.semantics { contentDescription = if (showLabels) "Свернуть меню" else "Развернуть меню" }) {
+            Text(if (showLabels) "‹ Скрыть" else "›", maxLines = 1)
         }
         Spacer(Modifier.height(8.dp))
     }

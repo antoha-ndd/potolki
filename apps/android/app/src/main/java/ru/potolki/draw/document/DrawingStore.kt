@@ -42,12 +42,14 @@ data class ProjectLoad(
     val project: Project,
     val source: ProjectSource,
     val preservedRejectedCopy: Boolean = false,
+    val readOnly: Boolean = false,
 ) {
     val warning: String?
-        get() = when (source) {
-            ProjectSource.BACKUP -> "Основной список заказов не прочитался. Открыта предыдущая копия — проверьте замеры."
-            ProjectSource.MIGRATED -> "Чертежи прошлой версии собраны в заказ «Заказ из прошлой версии»."
-            ProjectSource.EMPTY -> if (preservedRejectedCopy) {
+        get() = when {
+            readOnly -> "Часть данных не удалось прочитать. Открыт режим просмотра. Сохраните исходные данные в разделе «Обмен данными»."
+            source == ProjectSource.BACKUP -> "Основной список заказов не прочитался. Открыта предыдущая копия — проверьте замеры."
+            source == ProjectSource.MIGRATED -> "Чертежи прошлой версии собраны в заказ «Заказ из прошлой версии»."
+            source == ProjectSource.EMPTY -> if (preservedRejectedCopy) {
                 "Сохранённые данные не прочитались. Они оставлены на устройстве для восстановления."
             } else null
             else -> null
@@ -81,7 +83,10 @@ internal fun chooseLibrary(
  * never leave the surveyor with nothing. Data that cannot be decoded is set aside instead of
  * being silently replaced.
  */
-class DrawingStore(context: Context) {
+class DrawingStore internal constructor(context: Context, private val room: RoomProjectRepository) {
+    constructor(context: Context) : this(context, RoomProjectRepository(context))
+
+    internal val backupFiles = BackupFiles(java.io.File(context.noBackupFilesDir, "business-backups"))
     private val preferences = context.getSharedPreferences("drawing_editor", Context.MODE_PRIVATE)
 
     /** Result of the last [load], including any warning worth showing. */
@@ -135,7 +140,6 @@ class DrawingStore(context: Context) {
 
     // --- Заказы и потолки (SQLite через Room) --------------------------------
 
-    private val room = RoomProjectRepository(context)
 
     /** Last state written to the database, so a save only touches the entities that changed. */
     private var snapshot: Project? = null
@@ -149,37 +153,83 @@ class DrawingStore(context: Context) {
      * whole-project JSON from SharedPreferences, so nothing is lost on upgrade.
      */
     fun loadProject(): Project {
-        val result = room.loadProject()
+        val result = try { writer.submit<ru.potolki.draw.document.db.RoomLoad> { room.loadProject() }.get() } catch (_: Exception) {
+            ru.potolki.draw.document.db.RoomLoad(Project(), readOnly = true)
+        }
         snapshot = result.project
         lastProjectLoad = ProjectLoad(
             project = result.project,
-            source = if (result.preservedRejected) ProjectSource.EMPTY else ProjectSource.PRIMARY,
+            source = when {
+                result.fromBackup -> ProjectSource.BACKUP
+                result.preservedRejected -> ProjectSource.EMPTY
+                else -> ProjectSource.PRIMARY
+            },
             preservedRejectedCopy = result.preservedRejected,
+            readOnly = result.readOnly,
         )
         return result.project
     }
 
+    private val pendingComments = java.util.concurrent.ConcurrentHashMap<String, String>()
+
+    fun queueComment(id: String, value: String, failure: () -> Unit) {
+        check(lastProjectLoad?.readOnly != true)
+        pendingComments[id] = value
+        writer.execute {
+            if (pendingComments.remove(id, value)) {
+                try { room.updateComment(id, value) } catch (_: Exception) {
+                    android.os.Handler(android.os.Looper.getMainLooper()).post { failure() }
+                }
+            }
+        }
+    }
+
+    fun recoveryData() = room.recoveryData()
+
     fun saveProject(project: Project) {
-        room.saveProject(project, snapshot)
+        check(lastProjectLoad?.readOnly != true) { "Проект доступен только для чтения" }
+        writer.submit { room.saveProject(project, snapshot) }.get()
         snapshot = project
     }
 
     internal fun orderNumberFormat(): OrderNumberFormat = room.orderNumberFormat()
 
     internal fun configureOrderNumberFormat(format: OrderNumberFormat): Boolean =
-        room.configureOrderNumberFormat(format)
+        lastProjectLoad?.readOnly != true && room.configureOrderNumberFormat(format)
 
     internal fun createOrder(project: Project): Project? {
+        if (lastProjectLoad?.readOnly == true) return null
         val order = room.createOrder() ?: return null
         return project.save(order).also { snapshot = it }
     }
 
-    /** SQLite keeps data transactionally, so the old whole-project backup snapshot is gone. */
-    fun restoreProjectBackup(): Project? = null
+    internal fun captureBackup(): BusinessBackup = writer.submit<BusinessBackup> {
+        check(lastProjectLoad?.readOnly != true) { "Проект доступен только для чтения." }
+        room.captureBackup()
+    }.get()
 
-    fun hasProjectBackup(): Boolean = false
+    internal fun previousBackupSlot() = room.previousBackupSlot()?.takeIf(backupFiles::exists)
+
+    internal fun restoreBackup(backup: BusinessBackup, preserveRaw: Boolean) {
+        writer.submit {
+            val nextSlot = if (preserveRaw) {
+                backupFiles.write(BackupFiles.Slot.Recovery, room.recoveryData())
+                null
+            } else {
+                // Keep the active rollback file until the transaction commits its successor.
+                val slot = if (room.previousBackupSlot() == BackupFiles.Slot.BeforeRestore)
+                    BackupFiles.Slot.Alternate else BackupFiles.Slot.BeforeRestore
+                backupFiles.write(slot, room.captureBackup().encode())
+                slot
+            }
+            room.restoreBackup(backup, nextSlot)
+        }.get()
+        snapshot = backup.project
+        lastProjectLoad = ProjectLoad(backup.project, ProjectSource.PRIMARY)
+    }
 
     private companion object {
+        val writer = java.util.concurrent.Executors.newSingleThreadExecutor()
         const val KEY = "library"
         const val KEY_BACKUP = "library_backup"
         const val KEY_REJECTED = "library_rejected"
@@ -440,7 +490,7 @@ internal object ProjectJson {
         })
         .toString()
 
-    fun decode(serialized: String): Project {
+    fun decode(serialized: String, assignMissingNumbers: Boolean = true): Project {
         val root = JSONObject(serialized)
         val orders = ArrayList<Order>()
         val array = root.getJSONArray("orders")
@@ -503,7 +553,7 @@ internal object ProjectJson {
         }
         val active = root.optString("activeOrderId")
         return Project(
-            orders = orders.withMissingOrderNumbers(),
+            orders = if (assignMissingNumbers) orders.withMissingOrderNumbers() else orders,
             activeOrderId = orders.firstOrNull { it.id == active }?.id ?: orders.first().id,
             clients = ClientDirectory(clients),
         )

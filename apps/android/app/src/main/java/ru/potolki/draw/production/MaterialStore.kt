@@ -8,30 +8,43 @@ import org.json.JSONObject
 import ru.potolki.draw.document.db.AppDatabase
 import ru.potolki.draw.document.db.MetaEntity
 
-internal data class MaterialCatalog(val fabrics: List<Fabric> = emptyList(), val profiles: List<CeilingProfile> = emptyList())
+internal data class CatalogItem(val id: String, val category: String, val name: String, val article: String = "", val unit: String = "шт.", val description: String = "")
+
+internal data class MaterialCatalog(val fabrics: List<Fabric> = emptyList(), val profiles: List<CeilingProfile> = emptyList(), val items: List<CatalogItem> = emptyList(), val details: Map<String, Map<String, String>> = emptyMap())
 
 internal class MaterialStore(context: Context) {
     private val dao = AppDatabase.get(context).metaDao()
 
     fun load(): MaterialCatalog = runBlocking(Dispatchers.IO) {
         val json = dao.get(KEY)?.let(::JSONObject) ?: return@runBlocking MaterialCatalog()
-        MaterialCatalog(
-            json.optJSONArray("fabrics").readObjects { it.toFabric() },
-            json.optJSONArray("profiles").readObjects { it.toProfile() },
-        )
+        catalogFromJson(json)
     }
 
     fun save(catalog: MaterialCatalog) = runBlocking(Dispatchers.IO) {
-        val payload = JSONObject()
-            .put("fabrics", JSONArray(catalog.fabrics.map { it.toJson() }))
-            .put("profiles", JSONArray(catalog.profiles.map { it.toJson() }))
+        val payload = catalogToJson(catalog)
         dao.put(MetaEntity(KEY, payload.toString()))
     }
 
-    private companion object {
-        const val KEY = "materials_catalog_v1"
+    companion object {
+        internal const val KEY = "materials_catalog_v1"
     }
 }
+
+internal fun catalogFromJson(json: JSONObject): MaterialCatalog = MaterialCatalog(
+    json.optJSONArray("fabrics").readObjects { it.toFabric() },
+    json.optJSONArray("profiles").readObjects { it.toProfile() },
+    json.optJSONArray("items").readObjects { CatalogItem(it.getString("id"), it.getString("category"), it.getString("name"), it.optString("article", ""), it.optString("unit", "шт."), it.optString("description", "")) },
+    json.optJSONObject("details")?.let { all -> all.keys().asSequence().associateWith { id ->
+        val fields = all.getJSONObject(id)
+        fields.keys().asSequence().associateWith { key -> fields.optString(key, "") }
+    } } ?: emptyMap(),
+)
+
+internal fun catalogToJson(catalog: MaterialCatalog): JSONObject = JSONObject()
+    .put("fabrics", JSONArray(catalog.fabrics.map { it.toJson() }))
+    .put("profiles", JSONArray(catalog.profiles.map { it.toJson() }))
+    .put("items", JSONArray(catalog.items.map { JSONObject().put("id", it.id).put("category", it.category).put("name", it.name).put("article", it.article).put("unit", it.unit).put("description", it.description) }))
+    .put("details", JSONObject().apply { catalog.details.forEach { (id, fields) -> put(id, JSONObject(fields)) } })
 
 internal fun CutSpec.toJson(): JSONObject = JSONObject()
     .put("fabric", fabric?.toJson())

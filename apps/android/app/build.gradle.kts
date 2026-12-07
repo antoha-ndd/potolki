@@ -24,6 +24,8 @@ android {
         versionName = releaseVersion.getProperty("versionName")
     }
 
+    testBuildType = "verification"
+
     signingConfigs {
         if (releaseKeystore != null) {
             create("distribution") {
@@ -36,6 +38,11 @@ android {
     }
 
     buildTypes {
+        create("verification") {
+            initWith(getByName("debug"))
+            applicationIdSuffix = ".verification"
+            matchingFallbacks += "debug"
+        }
         release {
             signingConfig = signingConfigs.findByName("distribution")
             isMinifyEnabled = false
@@ -79,6 +86,9 @@ dependencies {
     implementation("androidx.room:room-runtime:2.6.1")
     kapt("androidx.room:room-compiler:2.6.1")
 
+    androidTestCompileOnly(files(listOf("base", "runner").map {
+        android.sdkDirectory.resolve("platforms/android-34/optional/android.test.$it.jar")
+    }))
     testImplementation("junit:junit:4.13.2")
     // The Android unit test stub returns defaults for org.json values, so storage cannot be
     // verified with it. This is the reference implementation, tests only, not shipped in the APK.

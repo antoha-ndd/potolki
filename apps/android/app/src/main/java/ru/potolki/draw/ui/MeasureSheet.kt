@@ -1,7 +1,6 @@
 package ru.potolki.draw.ui
 
 import androidx.compose.foundation.ScrollState
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -30,7 +29,6 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.unit.dp
-import java.math.BigDecimal
 import ru.potolki.draw.R
 import ru.potolki.draw.geometry.fmt
 import ru.potolki.draw.geometry.vertexName
@@ -44,14 +42,15 @@ internal enum class MeasureMode(val title: String) {
 }
 
 internal data class MeasureSelection(val mode: MeasureMode, val index: Int = 0, val other: Int = 2) {
-    fun targetLabel(count: Int): String = when (mode) {
-        MeasureMode.Side -> "${vertexName(index)}–${vertexName((index + 1) % count)}"
-        MeasureMode.Diagonal -> "${vertexName(index)}–${vertexName(other)}"
-        else -> vertexName(index)
+    fun targetLabel(count: Int, names: Map<Int, String> = emptyMap()): String {
+        fun name(i: Int) = names[i] ?: vertexName(i)
+        return when (mode) {
+            MeasureMode.Side -> "${name(index)}–${name((index + 1) % count)}"
+            MeasureMode.Diagonal -> "${name(index)}–${name(other)}"
+            else -> name(index)
+        }
     }
 }
-
-private enum class MeasureConfirmation { Reset, Break }
 
 internal fun diagonalPairs(count: Int): List<Pair<Int, Int>> = buildList {
     for (a in 0 until count) for (b in a + 2 until count) {
@@ -60,8 +59,10 @@ internal fun diagonalPairs(count: Int): List<Pair<Int, Int>> = buildList {
 }
 
 internal fun diagonalSelection(count: Int, first: Int, second: Int): MeasureSelection? {
-    val pair = minOf(first, second) to maxOf(first, second)
-    return if (pair in diagonalPairs(count)) MeasureSelection(MeasureMode.Diagonal, pair.first, pair.second) else null
+    val start = minOf(first, second)
+    val end = maxOf(first, second)
+    if (start < 0 || end >= count || end - start < 2 || start == 0 && end == count - 1) return null
+    return MeasureSelection(MeasureMode.Diagonal, start, end)
 }
 
 internal fun diagonalCreationStart(
@@ -83,18 +84,20 @@ internal fun MeasureSheet(
     onClose: () -> Unit,
     showInitial: Boolean,
     choosingDiagonal: Boolean,
-    diagonalStart: Int?,
     scrollState: ScrollState,
-    onBreakSide: (() -> Unit)? = null,
+    onDeleteSide: (() -> Unit)? = null,
+    onDeleteVertex: (() -> Unit)? = null,
+    onToggleDiagonal: (() -> Unit)? = null,
+    vertexNames: Map<Int, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
     val angular = selection.mode == MeasureMode.Angle
-    val measuredText = measured?.let { BigDecimal.valueOf(it).stripTrailingZeros().toPlainString() }
+    val measuredText = measured?.fieldText()
     var keypad by remember(measuredText) { mutableStateOf(KeypadState.of(measuredText)) }
-    var confirmation by remember(selection) { mutableStateOf<MeasureConfirmation?>(null) }
+    var confirmingReset by remember(selection) { mutableStateOf(false) }
     val value = keypad.value(angular)
-    LaunchedEffect(confirmation) {
-        if (confirmation != null) {
+    LaunchedEffect(confirmingReset) {
+        if (confirmingReset) {
             withFrameNanos { }
             scrollState.animateScrollTo(scrollState.maxValue)
         }
@@ -102,22 +105,12 @@ internal fun MeasureSheet(
 
     Surface(modifier, color = PotolkiTheme.drawingPanels.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
-            Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                Text(
-                    "${selection.mode.title} ${selection.targetLabel(count)}",
-                    Modifier.weight(1f),
-                    style = MaterialTheme.typography.titleMedium,
-                )
-                IconButton(onClick = onClose) {
-                    Icon(painterResource(R.drawable.ic_chevron_down), contentDescription = "Свернуть редактор", modifier = Modifier.rotate(-90f))
-                }
+            MeasurementHeader("${selection.mode.title} ${selection.targetLabel(count, vertexNames)}", onClose)
+            if (choosingDiagonal && onToggleDiagonal != null) {
+                DiagonalSelection(onToggleDiagonal)
+                return@Column
             }
             Column(Modifier.verticalScroll(scrollState).padding(bottom = 4.dp)) {
-
-                if (choosingDiagonal) Text(
-                    if (diagonalStart == null) "Коснитесь первой вершины" else "Коснитесь второй вершины",
-                    style = MaterialTheme.typography.bodySmall,
-                )
                 Spacer(Modifier.height(4.dp))
 
                 // Показ введённого значения и построенного.
@@ -137,24 +130,28 @@ internal fun MeasureSheet(
 
                 if (angular) {
                     Spacer(Modifier.height(6.dp))
-                    Row(Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        listOf(45.0, 90.0, 135.0, 270.0).forEach { angle ->
-                            OutlinedButton({
-                                confirmation = null
-                                keypad = keypad.preset(angle)
-                                onSet(angle)
-                            }) { Text("${angle.toInt()}°") }
+                    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+                        listOf(listOf(30.0, 45.0, 60.0), listOf(90.0, 120.0, 135.0)).forEach { angles ->
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                                angles.forEach { angle ->
+                                    OutlinedButton(
+                                        onClick = { confirmingReset = false; keypad = keypad.preset(angle); onSet(angle) },
+                                        modifier = Modifier.weight(1f),
+                                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 2.dp),
+                                    ) { Text("${angle.toInt()}°") }
+                                }
+                            }
                         }
-                        OutlinedButton({
-                            if (measured != null) confirmation = MeasureConfirmation.Reset
-                            else keypad = keypad.clear()
-                        }) { Text("Угол неизвестен") }
                     }
                 }
 
                 Spacer(Modifier.height(4.dp))
                 Keypad(
-                    onPress = { confirmation = null; keypad = keypad.press(it) },
+                    onPress = { key ->
+                        confirmingReset = false
+                        val next = keypad.press(key)
+                        if (acceptsTenths(next.text)) keypad = next
+                    },
                     onAccept = {
                         keypad.value(angular)?.let { accepted ->
                             keypad = KeypadState.empty()
@@ -165,36 +162,99 @@ internal fun MeasureSheet(
                 )
 
                 Spacer(Modifier.height(24.dp))
-                when (confirmation) {
-                    null -> Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
-                        TextButton(
-                            onClick = { confirmation = MeasureConfirmation.Reset },
-                            enabled = measured != null || keypad.text.isNotEmpty(),
-                        ) { Text("Сбросить") }
-                        if (selection.mode == MeasureMode.Side && onBreakSide != null) {
-                            TextButton(onClick = { confirmation = MeasureConfirmation.Break }) { Text("Разорвать") }
+                if (!confirmingReset) {
+                    val reset = if (keypad.text.isNotEmpty() || measured != null) ({ confirmingReset = true }) else null
+                    if (onDeleteVertex != null) VertexActions(reset, onDeleteVertex)
+                    else {
+                        Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                            TextButton(
+                                onClick = { reset?.invoke() },
+                                enabled = reset != null,
+                            ) { Text("Сбросить") }
+                            if (selection.mode == MeasureMode.Side && onDeleteSide != null) {
+                                TextButton(onClick = onDeleteSide) { Text("Удалить отрезок") }
+                            }
                         }
                     }
-                    else -> Column {
+                } else {
+                    Column {
                         Text(
-                            if (confirmation == MeasureConfirmation.Reset) "Сбросить размер?" else "Разорвать контур?",
+                            when {
+                                selection.mode == MeasureMode.Diagonal && measured != null -> "Удалить диагональ?"
+                                selection.mode == MeasureMode.Angle && measured != null -> "Сбросить размер угла?"
+                                selection.mode == MeasureMode.Side && measured != null -> "Сбросить размер стороны?"
+                                else -> "Очистить ввод?"
+                            },
                             style = MaterialTheme.typography.bodyMedium,
                         )
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             TextButton(onClick = {
-                                val action = confirmation
-                                confirmation = null
-                                when (action) {
-                                    MeasureConfirmation.Reset -> { keypad = keypad.clear(); onSet(null) }
-                                    MeasureConfirmation.Break -> onBreakSide?.invoke()
-                                    null -> Unit
-                                }
+                                confirmingReset = false
+                                keypad = keypad.clear()
+                                if (measured != null) onSet(null)
+                                onClose()
                             }) { Text("Подтвердить") }
-                            TextButton(onClick = { confirmation = null }) { Text("Отмена") }
+                            TextButton(onClick = { confirmingReset = false }) { Text("Отмена") }
                         }
                     }
+                }
+                if (!confirmingReset && onToggleDiagonal != null) {
+                    DiagonalButton("Создать диагональ", onToggleDiagonal)
                 }
             }
         }
     }
+}
+
+@Composable
+internal fun VertexSheet(
+    name: String,
+    onClose: () -> Unit,
+    onDelete: () -> Unit,
+    choosingDiagonal: Boolean,
+    onToggleDiagonal: (() -> Unit)?,
+    modifier: Modifier = Modifier,
+) {
+    Surface(modifier, color = PotolkiTheme.drawingPanels.panel, contentColor = MaterialTheme.colorScheme.onSurface) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 12.dp)) {
+            MeasurementHeader("Вершина $name", onClose)
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(bottom = 4.dp)) {
+                if (choosingDiagonal && onToggleDiagonal != null) {
+                    DiagonalSelection(onToggleDiagonal)
+                } else {
+                    VertexActions(onReset = null, onDelete = onDelete)
+                    if (onToggleDiagonal != null) DiagonalButton("Создать диагональ", onToggleDiagonal)
+                }
+            }
+        }
+    }
+}
+
+@Composable
+internal fun MeasurementHeader(title: String, onClose: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        Text(title, Modifier.weight(1f), style = MaterialTheme.typography.titleMedium)
+        IconButton(onClick = onClose) {
+            Icon(painterResource(R.drawable.ic_chevron_down), contentDescription = "Свернуть редактор", modifier = Modifier.rotate(-90f))
+        }
+    }
+}
+
+@Composable
+private fun VertexActions(onReset: (() -> Unit)?, onDelete: () -> Unit) {
+    Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+        TextButton(onClick = { onReset?.invoke() }, enabled = onReset != null) { Text("Сбросить") }
+        TextButton(onClick = onDelete) { Text("Удалить вершину", color = MaterialTheme.colorScheme.error) }
+    }
+}
+
+@Composable
+private fun DiagonalSelection(onCancel: () -> Unit) {
+    Text("Выберите вторую вершину на чертеже", style = MaterialTheme.typography.bodySmall)
+    DiagonalButton("Отменить создание диагонали", onCancel)
+}
+
+@Composable
+private fun DiagonalButton(label: String, onClick: () -> Unit) {
+    OutlinedButton(onClick, Modifier.fillMaxWidth().padding(vertical = 4.dp)) { Text(label) }
 }

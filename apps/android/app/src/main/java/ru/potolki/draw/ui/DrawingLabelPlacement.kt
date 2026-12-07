@@ -9,14 +9,17 @@ internal data class LabelLine(val start: Offset, val end: Offset)
 
 internal fun dimensionLabelCandidates(anchor: Offset, outward: Offset, density: Float): List<Offset> {
     val tangent = Offset(-outward.y, outward.x)
-    val distances = listOf(64f, 52f, 40f, 28f).map { it * density }
-    return distances.map { anchor + outward * it } +
-        distances.map { anchor - outward * it } +
-        listOf(-1f, 1f).flatMap { side ->
-            listOf(-1f, 1f).flatMap { direction ->
-                distances.map { distance -> anchor + outward * (distance * side) + tangent * (distance * 0.6f * direction) }
+    fun candidates(distancesDp: List<Float>): List<Offset> {
+        val distances = distancesDp.map { it * density }
+        return distances.map { anchor + outward * it } +
+            distances.map { anchor - outward * it } +
+            listOf(-1f, 1f).flatMap { side ->
+                listOf(-1f, 1f).flatMap { direction ->
+                    distances.map { distance -> anchor + outward * (distance * side) + tangent * (distance * 0.6f * direction) }
+                }
             }
-        }
+    }
+    return candidates(listOf(64f, 52f, 40f, 28f)) + candidates(listOf(84f, 104f))
 }
 
 internal fun ovalEdgeTowards(center: Offset, size: Size, target: Offset): Offset {

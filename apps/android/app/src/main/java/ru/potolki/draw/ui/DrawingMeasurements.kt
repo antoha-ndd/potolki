@@ -54,7 +54,7 @@ internal data class DrawingMeasurements(
 
 internal fun drawingMeasurements(base: DrawingContour?, contours: List<DrawingContour>): DrawingMeasurements {
     val solved = base?.takeIf { it.closed && it.vertices.size >= 3 }?.let {
-        SketchGeometry.solve(it.vertices, it.measuredSides, it.diagonals, it.measuredAngles)
+        SketchGeometry.solve(it.vertices, it.measuredSides, it.diagonals, it.measuredAngles.filterKeys(it::isCorner))
     }
     val contour = if (base != null && solved != null) base.copy(vertices = solved.vertices) else base
     val holes = contours.filter { it.isCutout }
@@ -95,6 +95,7 @@ internal class OrderMeasurements(ceilings: List<DrawingDocument>) {
 }
 
 internal fun nextUnmeasured(contour: DrawingContour, current: MeasureSelection): MeasureSelection? {
+    if (current.mode == MeasureMode.Diagonal) return null
     val missing = missingMeasurements(contour, current.mode)
     return missing.firstOrNull {
         it.index > current.index || (it.index == current.index && it.other > current.other)
@@ -110,6 +111,6 @@ private fun missingMeasurements(contour: DrawingContour, mode: MeasureMode): Lis
             diagonalPairs(contour.vertices.size).filterNot { it in measured }
                 .map { (from, to) -> MeasureSelection(mode, from, to) }
         }
-        MeasureMode.Angle, MeasureMode.Steps -> contour.vertices.indices.filterNot { it in contour.measuredAngles }
+        MeasureMode.Angle, MeasureMode.Steps -> contour.vertices.indices.filter { contour.isCorner(it) && it !in contour.measuredAngles }
             .map { MeasureSelection(mode, it) }
     }

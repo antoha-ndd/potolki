@@ -317,7 +317,7 @@ private fun InstallationObjectFields(item: DrawingObject, origin: Vec2?, profile
     }
 }
 
-private fun CutProblem.label(): String = when (this) {
+internal fun CutProblem.label(): String = when (this) {
     CutProblem.Fabric -> "Выберите полотно из справочника"
     CutProblem.Geometry -> "Проверьте контур и вырезы"
     CutProblem.Allowance -> "Проверьте значения припусков"

@@ -11,8 +11,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * The app's local SQLite database (Room). One file on the device, transactional, indexed.
  */
 @Database(
-    entities = [ClientEntity::class, OrderEntity::class, CeilingEntity::class, MetaEntity::class],
-    version = 5,
+    entities = [ClientEntity::class, OrderEntity::class, CeilingEntity::class, MetaEntity::class, PhotoEntity::class],
+    version = 7,
     exportSchema = false,
 )
 internal abstract class AppDatabase : RoomDatabase() {
@@ -20,6 +20,7 @@ internal abstract class AppDatabase : RoomDatabase() {
     abstract fun orderDao(): OrderDao
     abstract fun ceilingDao(): CeilingDao
     abstract fun metaDao(): MetaDao
+    abstract fun photoDao(): PhotoDao
 
     companion object {
         /** v2 adds the «архив» flag to orders; existing rows stay active. */
@@ -49,6 +50,18 @@ internal abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        private val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("CREATE TABLE order_photos (id TEXT NOT NULL PRIMARY KEY, createdAt INTEGER NOT NULL, links TEXT NOT NULL, jpeg BLOB NOT NULL)")
+            }
+        }
+
+        private val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE order_photos ADD COLUMN comment TEXT NOT NULL DEFAULT ''")
+            }
+        }
+
         @Volatile
         private var instance: AppDatabase? = null
 
@@ -57,7 +70,7 @@ internal abstract class AppDatabase : RoomDatabase() {
                 context.applicationContext,
                 AppDatabase::class.java,
                 "potolki.db",
-            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5).build().also { instance = it }
+            ).addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7).build().also { instance = it }
         }
     }
 }

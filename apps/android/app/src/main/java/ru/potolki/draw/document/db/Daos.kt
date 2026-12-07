@@ -40,6 +40,9 @@ internal interface OrderDao {
     @Query("DELETE FROM orders WHERE id = :id")
     fun delete(id: String)
 
+    @Query("UPDATE orders SET comment = :comment WHERE id = :id")
+    fun updateComment(id: String, comment: String): Int
+
     @Query("SELECT * FROM orders WHERE id = :id")
     fun byId(id: String): OrderEntity?
 
@@ -64,8 +67,8 @@ internal interface CeilingDao {
     @Upsert
     fun upsert(entity: CeilingEntity)
 
-    @Query("DELETE FROM ceilings WHERE id = :id")
-    fun delete(id: String)
+    @Query("DELETE FROM ceilings WHERE id = :id AND orderId = :orderId")
+    fun delete(id: String, orderId: String)
 
     @Query("SELECT id FROM ceilings WHERE orderId = :orderId")
     fun idsForOrder(orderId: String): List<String>

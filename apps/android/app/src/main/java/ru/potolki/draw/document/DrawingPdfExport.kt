@@ -23,6 +23,8 @@ import java.io.OutputStream
 import kotlin.math.abs
 import kotlin.math.min
 
+internal fun pdfPlanY(y: Double, maxY: Double, top: Double, scale: Double): Float = (top + (maxY - y) * scale).toFloat()
+
 object DrawingPdfExport {
     fun suggestedFilename(document: DrawingDocument): String {
         val name = document.title.trim().replace(Regex("[\\p{Cntrl}\\\\/:*?\"<>|]"), "_")
@@ -31,14 +33,14 @@ object DrawingPdfExport {
     }
 
     /** Writes a dimensioned A4 plan. The caller owns [output]. */
-    fun write(document: DrawingDocument, vertices: List<Vec2>, output: OutputStream) {
+    fun write(document: DrawingDocument, vertices: List<Vec2>, output: OutputStream, cutWarning: String? = null) {
         val base = requireNotNull(document.base) { "Отсутствует основной контур" }
         require(base.closed && vertices.size >= 3 && vertices.size == base.vertices.size) {
             "Для экспорта нужен замкнутый контур"
         }
         require(vertices.all { it.x.isFinite() && it.y.isFinite() }) { "Некорректные координаты контура" }
         val drawing = base.copy(vertices = vertices)
-        val report = Report(document, drawing)
+        val report = Report(document, drawing, cutWarning)
         val pdf = PdfDocument()
         try {
             report.writePages(pdf)
@@ -48,7 +50,7 @@ object DrawingPdfExport {
         }
     }
 
-    private class Report(private val document: DrawingDocument, private val base: DrawingContour) {
+    private class Report(private val document: DrawingDocument, private val base: DrawingContour, private val cutWarning: String?) {
         private val vertexNames = base.constructionVertexNames
         private fun name(index: Int) = vertexNames[index] ?: vertexName(index)
         private val ink = Color.rgb(24, 35, 49)
@@ -78,9 +80,14 @@ object DrawingPdfExport {
                     text(canvas, "АнтиЛинза: предварительная геометрия, требуется сверка перед раскроем.",
                         MARGIN, 126f, 9f, seam, maxWidth = CONTENT_WIDTH)
                 }
+                cutWarning?.let { text(canvas, it, MARGIN, 142f, 9f, seam, maxWidth = CONTENT_WIDTH) }
                 drawPlan(canvas, doubledArea)
                 text(canvas, "Размеры на плане указаны в сантиметрах.", MARGIN, 509f, 10f, muted)
                 text(canvas, "Введённые размеры имеют приоритет над расчётными.", MARGIN, 525f, 10f, muted)
+                if (base.euroKraabApplications(document.euroKraabMarks).any { it.compensationCm != 0.0 && !it.withinDocumentedLimit }) {
+                    text(canvas, "ЕвроKraab: ручная поправка на стороне длиннее ${fmt(EURO_KRAAB_MAX_SIDE_CM)} см. Согласуйте с цехом.",
+                        MARGIN, 541f, 9f, seam, maxWidth = CONTENT_WIDTH)
+                }
                 table(canvas, pages.first(), 561f)
             }
             pages.drop(1).forEachIndexed { index, pageRows ->
@@ -120,7 +127,7 @@ object DrawingPdfExport {
             require(scale.isFinite() && scale > 0.0) { "Некорректный масштаб плана" }
             val left = (WIDTH - (maxX - minX) * scale) / 2.0
             val top = 306.0 - (maxY - minY) * scale / 2.0
-            fun project(p: Vec2) = Point((left + (p.x - minX) * scale).toFloat(), (top + (p.y - minY) * scale).toFloat())
+            fun project(p: Vec2) = Point((left + (p.x - minX) * scale).toFloat(), pdfPlanY(p.y, maxY, top, scale))
             fun path(points: List<Vec2>, close: Boolean) = Path().apply {
                 val first = project(points.first())
                 moveTo(first.x, first.y)
@@ -170,7 +177,7 @@ object DrawingPdfExport {
                 val normal = Vec2(delta.y, -delta.x).normalized() * if (winding >= 0.0) 14.0 else -14.0
                 val centre = midpoint(start, end)
                 badge(canvas, fmt(side.measuredCm ?: side.computedCm),
-                    Point(centre.x + normal.x.toFloat(), centre.y + normal.y.toFloat()), ink)
+                    Point(centre.x + normal.x.toFloat(), centre.y - normal.y.toFloat()), ink)
             }
             vertices.forEachIndexed { i, point ->
                 if (!base.isConstructionVertex(i)) return@forEachIndexed

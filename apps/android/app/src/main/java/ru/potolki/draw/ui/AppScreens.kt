@@ -41,6 +41,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.coroutines.flow.catch
 import kotlin.math.roundToInt
 import java.time.Instant
 import java.time.LocalDate
@@ -58,6 +59,8 @@ import ru.potolki.draw.document.OrderSort
 import ru.potolki.draw.document.OrderStatus
 import ru.potolki.draw.document.Project
 import ru.potolki.draw.document.RoomNames
+import ru.potolki.draw.photo.OrderPhoto
+import ru.potolki.draw.photo.PhotoStore
 import ru.potolki.draw.production.MaterialCatalog
 import ru.potolki.draw.production.MaterialStore
 import ru.potolki.draw.geometry.Vec2
@@ -83,17 +86,24 @@ internal fun pluralForm(n: Int, one: String, few: String, many: String): String 
 }
 
 /** Где находится пользователь: раздел верхнего уровня, заказ или чертёж потолка. */
+internal enum class OrderTab { Data, Ceilings, Photos }
+
 internal sealed interface Route {
     data class Orders(val clientFilterId: String? = null) : Route
     data object Clients : Route
     data object Materials : Route
+    data object Photos : Route
+    data object Backups : Route
     data object Exchange : Route
     data object Settings : Route
-    data class OrderRoute(val orderId: String) : Route
+    data class OrderRoute(val orderId: String, val initialTab: OrderTab = OrderTab.Data) : Route
     data class CeilingRoute(val orderId: String, val ceilingId: String) : Route
+    data class DrawingPhotos(val orderId: String, val ceilingId: String) : Route
+    data class PhotoDetail(val photoId: String, val returnTo: Route) : Route
+    data class PhotoFullscreen(val detail: PhotoDetail) : Route
 }
 
-internal fun showMainMenu(current: Route): Boolean = current !is Route.CeilingRoute
+internal fun showMainMenu(current: Route): Boolean = current !is Route.CeilingRoute && current !is Route.PhotoFullscreen
 
 /** The app shell: it owns the project and routes between the sections and screens. */
 @OptIn(ExperimentalMaterial3Api::class)
@@ -105,19 +115,53 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
     val materialStore = remember { MaterialStore(context.applicationContext) }
     val loadedCatalog = remember { runCatching { materialStore.load() } }
     var catalog by remember { mutableStateOf(loadedCatalog.getOrElse { MaterialCatalog() }) }
+    var catalogUnavailable by remember { mutableStateOf(loadedCatalog.isFailure) }
     var warning by remember { mutableStateOf(store.lastProjectLoad?.warning) }
     var creationError by remember { mutableStateOf<String?>(null) }
     var warningAcknowledged by remember { mutableStateOf(false) }
-    var route by remember { mutableStateOf<Route>(Route.Orders()) }
+    var returnToBackups by rememberSaveable { mutableStateOf(false) }
+    var route by remember { mutableStateOf<Route>(if (returnToBackups) Route.Backups else Route.Orders()) }
+    SideEffect { returnToBackups = route == Route.Backups }
 
-    val blocked = store.lastProjectLoad?.preservedRejectedCopy == true && !warningAcknowledged
-    fun persist(next: Project) {
-        if (blocked) return
-        store.saveProject(next)
-        project = next
+    val blocked = store.lastProjectLoad?.readOnly == true || (store.lastProjectLoad?.preservedRejectedCopy == true && !warningAcknowledged)
+    var menuExpanded by rememberSaveable { mutableStateOf(false) }
+    val compactScreen = LocalConfiguration.current.screenWidthDp < 600
+    val photoStore = remember(context) { PhotoStore(context.applicationContext) }
+    var photoLoadError by remember { mutableStateOf<String?>(null) }
+    val photoLibrary = remember(photoStore) {
+        photoStore.library.catch { photoLoadError = "Не удалось открыть хранилище фото." }
+    }
+    val savedPhotos by photoLibrary.collectAsState(initial = null as List<OrderPhoto>?)
+    val photos = remember(savedPhotos, project.orders) {
+        savedPhotos?.takeIf { it.isNotEmpty() }?.let { library ->
+            val targets = project.orders.associate { order -> order.id to order.ceilings.mapTo(hashSetOf()) { it.id } }
+            library.map { photo -> photo.copy(links = photo.links.forExistingTargets(targets)) }
+        } ?: savedPhotos
+    }
+    val photoActions = rememberPhotoActions(photoStore, blocked || photoLoadError != null) { target ->
+        val orderId = target.orderId
+        val ceilingId = target.ceilingId
+        route = when {
+            orderId != null && ceilingId != null -> Route.DrawingPhotos(orderId, ceilingId)
+            orderId != null -> Route.OrderRoute(orderId, OrderTab.Photos)
+            else -> Route.Photos
+        }
+        if (compactScreen) menuExpanded = false
+    }
+    var writeError by remember { mutableStateOf<String?>(null) }
+    fun persist(next: Project): Boolean {
+        if (blocked) { writeError = "Проект доступен только для чтения"; return false }
+        return try {
+            store.saveProject(next)
+            project = next
+            true
+        } catch (_: Exception) {
+            writeError = "Не удалось записать изменения. Проверьте свободное место."
+            false
+        }
     }
     fun saveCatalog(next: MaterialCatalog): Boolean {
-        if (loadedCatalog.isFailure || runCatching { materialStore.save(next) }.isFailure) return false
+        if (catalogUnavailable || runCatching { materialStore.save(next) }.isFailure) return false
         catalog = next
         return true
     }
@@ -125,17 +169,55 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
         val order = project.orders.firstOrNull { it.id == orderId } ?: return false
         val updated = moveToCeiling(order, destination, edited) ?: return false
         if (blocked && (edited != null || destination is CeilingDestination.New)) return false
-        if (!blocked && updated != order && runCatching { persist(project.save(updated)) }.isFailure) return false
+        if (!blocked && updated != order && !persist(project.save(updated))) return false
         route = Route.CeilingRoute(orderId, updated.activeCeilingId)
         return true
     }
 
-    var menuExpanded by rememberSaveable { mutableStateOf(false) }
     fun navigate(target: Route) {
         route = target
+        if (target == Route.Photos && compactScreen) menuExpanded = false
     }
     fun toggleMenu() { menuExpanded = !menuExpanded }
+    val backupScope = rememberCoroutineScope()
+    var restoring by remember { mutableStateOf(false) }
+    var restoreResult by remember { mutableStateOf<String?>(null) }
+    fun restore(backup: ru.potolki.draw.document.BusinessBackup) {
+        if (restoring) return
+        restoring = true
+        backupScope.launch {
+            try {
+                kotlinx.coroutines.withContext(kotlinx.coroutines.Dispatchers.IO) {
+                    store.restoreBackup(backup, blocked || catalogUnavailable)
+                }
+                project = backup.project
+                catalog = backup.catalog
+                catalogUnavailable = false
+                warning = null
+                writeError = null
+                warningAcknowledged = true
+                restoreResult = "Резервная копия восстановлена"
+            } catch (e: kotlinx.coroutines.CancellationException) { throw e }
+            catch (_: Exception) {
+                restoreResult = "Не удалось восстановить копию. Проверьте свободное место и доступность хранилища."
+            } finally { restoring = false }
+        }
+    }
+    if (restoring) {
+        Column(Modifier.fillMaxSize().padding(16.dp), verticalArrangement = Arrangement.Center) {
+            Text("Восстановление данных…")
+            LinearProgressIndicator(Modifier.fillMaxWidth())
+        }
+        return
+    }
 
+    Column(Modifier.fillMaxSize()) {
+        writeError?.let {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(it, Modifier.weight(1f).padding(8.dp))
+                TextButton({ writeError = null }) { Text("Закрыть") }
+            }
+        }
     Row(Modifier.fillMaxSize()) {
         if (showMainMenu(route)) {
             AppDrawer(current = route, expanded = menuExpanded, onToggle = ::toggleMenu, onNavigate = ::navigate)
@@ -143,7 +225,7 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
         BoxWithConstraints(Modifier.weight(1f).fillMaxHeight()) {
             val availableWidth = maxWidth
     when (val current = route) {
-        is Route.Orders, is Route.Clients, is Route.Materials, is Route.Exchange, is Route.Settings -> {
+        is Route.Orders, is Route.Clients, is Route.Materials, is Route.Exchange, is Route.Backups, is Route.Settings -> {
                 when (current) {
                     is Route.Orders -> OrdersScreen(
                         project = project,
@@ -170,13 +252,7 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                         onRestoreOrder = { order -> persist(project.save(order)) },
                         onArchiveOrder = { id -> persist(project.setArchived(id, archived = true)) },
                         onUnarchiveOrder = { id -> persist(project.setArchived(id, archived = false)) },
-                        canRestore = store.hasProjectBackup(),
-                        onRestore = {
-                            store.restoreProjectBackup()?.let {
-                                project = it
-                                warningAcknowledged = true
-                            }
-                        },
+                        onBackups = { route = Route.Backups },
                         availableWidth = availableWidth,
                         clientFilterId = current.clientFilterId,
                     )
@@ -188,16 +264,14 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                     )
                     is Route.Materials -> Column(Modifier.fillMaxSize().statusBarsPadding().navigationBarsPadding().imePadding()) {
                         TopLevelHeader("Материалы")
-                        if (loadedCatalog.isFailure) {
+                        if (catalogUnavailable) {
                             Text("Справочник не удалось открыть", Modifier.padding(12.dp), color = MaterialTheme.colorScheme.error)
                         } else {
                             MaterialCatalogContent(catalog, { saveCatalog(it) }, Modifier.fillMaxSize())
                         }
                     }
-                    is Route.Exchange -> PlaceholderScreen(
-                        title = "Обмен данными",
-                        description = "Раздел появится в следующих версиях: выгрузка DXF/SVG и спецификации в цех.",
-                    )
+                    is Route.Backups -> BackupsScreen(store, blocked || catalogUnavailable, restoreResult, ::restore)
+                    is Route.Exchange -> ProjectExchange(project, blocked, store::recoveryData, ::persist)
                     is Route.Settings -> AddressSettingsScreen(
                         loadNumbering = store::orderNumberFormat,
                         saveNumbering = { format ->
@@ -211,6 +285,50 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                     else -> Unit
                 }
         }
+        Route.Photos -> PhotoPage("Фото", onBack = { route = Route.Orders() }) {
+            PhotoList(
+                photos, photoStore, photoActions, PhotoTarget(),
+                onOpen = { route = Route.PhotoDetail(it, Route.Photos) },
+                loadError = photoLoadError,
+            )
+        }
+        is Route.DrawingPhotos -> {
+            val drawing = project.orders.firstOrNull { it.id == current.orderId }
+                ?.ceilings?.firstOrNull { it.id == current.ceilingId }
+            val back = { route = Route.OrderRoute(current.orderId, OrderTab.Ceilings) }
+            if (drawing == null) {
+                LaunchedEffect(current) { back() }
+            } else {
+                PhotoPage("Фото · " + drawing.title, onBack = back) {
+                    PhotoList(
+                        photos?.filter { it.links.belongsTo(current.orderId, current.ceilingId) },
+                        photoStore, photoActions, PhotoTarget(current.orderId, current.ceilingId),
+                        onOpen = { route = Route.PhotoDetail(it, current) },
+                        loadError = photoLoadError,
+                    )
+                }
+            }
+        }
+        is Route.PhotoDetail -> PhotoPage("Снимок", onBack = { route = current.returnTo }) {
+            val photo = photos?.firstOrNull { it.id == current.photoId }
+            when {
+                photo != null -> {
+                    val order = when (val from = current.returnTo) {
+                        is Route.OrderRoute -> project.orders.firstOrNull { it.id == from.orderId }
+                        is Route.DrawingPhotos -> project.orders.firstOrNull { it.id == from.orderId }
+                        else -> project.orders.singleOrNull { photo.links.belongsTo(it.id) }
+                    }
+                    PhotoDetails(photo, order, photoStore, photoActions, onFullScreen = { route = Route.PhotoFullscreen(current) })
+                }
+                photoLoadError != null -> Text(photoLoadError.orEmpty(), Modifier.padding(12.dp))
+                photos == null -> LinearProgressIndicator(Modifier.fillMaxWidth())
+                else -> Text("Снимок недоступен.", Modifier.padding(12.dp))
+            }
+        }
+        is Route.PhotoFullscreen -> {
+            BackHandler { route = current.detail }
+            FullScreenPhoto(photoStore, current.detail.photoId) { route = current.detail }
+        }
         is Route.OrderRoute -> {
             val order = project.orders.firstOrNull { it.id == current.orderId }
             if (order == null) {
@@ -220,9 +338,31 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                     order = order,
                     client = project.clientOf(order),
                     directory = project.clients,
+                    initialTab = current.initialTab,
                     onBack = { route = Route.Orders() },
-                    onOrderChange = { persist(project.save(it)) },
+                    onOrderChange = { updated ->
+                        if (!blocked && updated.comment != order.comment && updated.copy(comment = order.comment) == order) {
+                            project = project.save(updated)
+                            store.queueComment(updated.id, updated.comment) { writeError = "Комментарий не записан. Проверьте свободное место." }
+                        } else persist(project.save(updated))
+                    },
                     onOpenCeiling = { ceilingId -> route = Route.CeilingRoute(order.id, ceilingId) },
+                    onOpenDrawingPhotos = { ceilingId ->
+                        if (compactScreen) menuExpanded = false
+                        route = Route.DrawingPhotos(order.id, ceilingId)
+                    },
+                    photosContent = { modifier ->
+                        PhotoList(
+                            photos?.filter { it.links.belongsTo(order.id) },
+                            photoStore, photoActions, PhotoTarget(order.id),
+                            onOpen = {
+                                if (compactScreen) menuExpanded = false
+                                route = Route.PhotoDetail(it, Route.OrderRoute(order.id, OrderTab.Photos))
+                            },
+                            modifier = modifier,
+                            loadError = photoLoadError,
+                        )
+                    },
                     onClientSelected = { id -> persist(project.save(order.copy(clientId = id))) },
                     onClientSaved = { saved -> persist(project.save(order.copy(clientId = saved.id)).saveClient(saved)) },
                     onOpenClientOrders = { id -> navigate(Route.Orders(clientFilterId = id)) },
@@ -249,11 +389,13 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
     }
         }
     }
+    }
 }
 
 /** Содержимое бокового меню (spec: скрываемое меню главной страницы). */
 @Composable
 private fun AppDrawer(current: Route, expanded: Boolean, onToggle: () -> Unit, onNavigate: (Route) -> Unit) {
+    val section = if (current is Route.PhotoDetail) current.returnTo else current
     Surface(Modifier.width(if (expanded) 216.dp else 64.dp).fillMaxHeight(), color = PotolkiTheme.drawingPanels.toolbar, contentColor = MaterialTheme.colorScheme.onSurface) {
         Column(Modifier.statusBarsPadding().navigationBarsPadding().verticalScroll(rememberScrollState())) {
             Row(Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 4.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -263,9 +405,11 @@ private fun AppDrawer(current: Route, expanded: Boolean, onToggle: () -> Unit, o
                 if (expanded) Text("Априори", style = MaterialTheme.typography.titleLarge)
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
-            DrawerEntry("Заказы", R.drawable.ic_orders, current is Route.Orders || current is Route.OrderRoute || current is Route.CeilingRoute, expanded) { onNavigate(Route.Orders()) }
+            DrawerEntry("Заказы", R.drawable.ic_orders, section is Route.Orders || section is Route.OrderRoute || section is Route.DrawingPhotos, expanded) { onNavigate(Route.Orders()) }
+            DrawerEntry("Фото", R.drawable.ic_photo_camera, section == Route.Photos, expanded) { onNavigate(Route.Photos) }
             DrawerEntry("Клиенты", R.drawable.ic_person, current is Route.Clients, expanded) { onNavigate(Route.Clients) }
             DrawerEntry("Материалы", R.drawable.ic_tag, current is Route.Materials, expanded) { onNavigate(Route.Materials) }
+            DrawerEntry("Резервные копии", R.drawable.ic_restore, current is Route.Backups, expanded) { onNavigate(Route.Backups) }
             DrawerEntry("Обмен данными", R.drawable.ic_sync, current is Route.Exchange, expanded) { onNavigate(Route.Exchange) }
             DrawerEntry("Настройки", R.drawable.ic_settings, current is Route.Settings, expanded) { onNavigate(Route.Settings) }
         }
@@ -443,8 +587,7 @@ private fun OrdersScreen(
     onRestoreOrder: (Order) -> Unit,
     onArchiveOrder: (String) -> Unit,
     onUnarchiveOrder: (String) -> Unit,
-    canRestore: Boolean,
-    onRestore: () -> Unit,
+    onBackups: () -> Unit,
     availableWidth: Dp,
     clientFilterId: String? = null,
 ) {
@@ -546,14 +689,14 @@ private fun OrdersScreen(
                     Text("Заказы", style = MaterialTheme.typography.headlineLarge, color = PotolkiTheme.app.onBrand)
                     Spacer(Modifier.weight(1f))
                     if (wide) search(Modifier.width(360.dp))
-                    if (canRestore) Box {
+                    Box {
                         IconButton({ menuOpen = true }) {
                             Icon(painterResource(R.drawable.ic_more), contentDescription = "Действия", tint = PotolkiTheme.app.onBrand)
                         }
                         DropdownMenu(menuOpen, { menuOpen = false }) {
                             DropdownMenuItem(
-                                text = { Text("Восстановить предыдущую версию") },
-                                onClick = { menuOpen = false; onRestore() },
+                                text = { Text("Резервные копии") },
+                                onClick = { menuOpen = false; onBackups() },
                             )
                         }
                     }
@@ -977,14 +1120,17 @@ private fun OrderScreen(
     order: Order,
     client: Client?,
     directory: ClientDirectory,
+    initialTab: OrderTab,
     onBack: () -> Unit,
     onOrderChange: (Order) -> Unit,
     onOpenCeiling: (String) -> Unit,
+    onOpenDrawingPhotos: (String) -> Unit,
+    photosContent: @Composable (Modifier) -> Unit,
     onClientSelected: (String?) -> Unit,
     onClientSaved: (Client) -> Unit,
     onOpenClientOrders: (String) -> Unit,
 ) {
-    var tab by remember(order.id) { mutableIntStateOf(0) }
+    var tab by rememberSaveable(order.id, initialTab) { mutableStateOf(initialTab) }
     var choosingAddress by remember(order.id) { mutableStateOf(false) }
     var editingClient by remember(order.id) { mutableStateOf<Client?>(null) }
     val measurements = remember(order.ceilings) { OrderMeasurements(order.ceilings) }
@@ -1037,14 +1183,15 @@ private fun OrderScreen(
             Row(Modifier.fillMaxWidth().background(PotolkiTheme.app.brand).padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 TextButton(onBack, contentPadding = PaddingValues(horizontal = 4.dp), colors = ButtonDefaults.textButtonColors(contentColor = PotolkiTheme.app.onBrand)) { Text("‹ Заказы") }
             }
-            TabRow(selectedTabIndex = tab, containerColor = PotolkiTheme.drawingPanels.header) {
-                Tab(tab == 0, { tab = 0 }, text = { Text("Данные заказа") })
-                Tab(tab == 1, { tab = 1 }, text = { Text("Потолки") })
+            TabRow(selectedTabIndex = tab.ordinal, containerColor = PotolkiTheme.drawingPanels.header) {
+                Tab(tab == OrderTab.Data, { tab = OrderTab.Data }, text = { Text("Данные заказа", textAlign = TextAlign.Center) })
+                Tab(tab == OrderTab.Ceilings, { tab = OrderTab.Ceilings }, text = { Text("Потолки") })
+                Tab(tab == OrderTab.Photos, { tab = OrderTab.Photos }, text = { Text("Фото") })
             }
-            if (tab == 0) {
-                DataPanel(order, measurements, client, directory, onOrderChange, onClientSelected, { editingClient = it }, { choosingAddress = true }, Modifier.weight(1f).padding(horizontal = 12.dp))
-            } else {
-                CeilingsPanel(order, measurements, onOrderChange, onOpenCeiling, Modifier.weight(1f).padding(horizontal = 12.dp))
+            when (tab) {
+                OrderTab.Data -> DataPanel(order, measurements, client, directory, onOrderChange, onClientSelected, { editingClient = it }, { choosingAddress = true }, Modifier.weight(1f).padding(horizontal = 12.dp))
+                OrderTab.Ceilings -> CeilingsPanel(order, measurements, onOrderChange, onOpenCeiling, onOpenDrawingPhotos, Modifier.weight(1f).padding(horizontal = 12.dp))
+                OrderTab.Photos -> photosContent(Modifier.weight(1f))
             }
         }
     }
@@ -1057,6 +1204,7 @@ private fun CeilingsPanel(
     measurements: OrderMeasurements,
     onOrderChange: (Order) -> Unit,
     onOpenCeiling: (String) -> Unit,
+    onOpenDrawingPhotos: (String) -> Unit,
     modifier: Modifier = Modifier,
 ) {
     var menuFor by remember { mutableStateOf<String?>(null) }
@@ -1105,6 +1253,7 @@ private fun CeilingsPanel(
                             }
                             DropdownMenu(menuFor == ceiling.id, { menuFor = null }) {
                                 DropdownMenuItem({ Text("Чертить") }, { menuFor = null; onOpenCeiling(ceiling.id) })
+                                DropdownMenuItem({ Text("Фото") }, { menuFor = null; onOpenDrawingPhotos(ceiling.id) })
                                 DropdownMenuItem({ Text("Переименовать") }, { menuFor = null; renaming = ceiling.id })
                                 DropdownMenuItem({ Text("Удалить") }, { menuFor = null; deleting = ceiling.id }, enabled = order.ceilings.size > 1)
                             }
@@ -1352,7 +1501,7 @@ private fun parseIso(iso: String): Long? = runCatching {
 
 private fun formatIso(millis: Long): String = Instant.ofEpochMilli(millis).atZone(ZoneOffset.UTC).toLocalDate().toString()
 
-private fun isoToShort(iso: String): String = runCatching {
+internal fun isoToShort(iso: String): String = runCatching {
     val d = LocalDate.parse(iso)
     "%02d.%02d.%d".format(d.dayOfMonth, d.monthValue, d.year)
 }.getOrDefault(iso)

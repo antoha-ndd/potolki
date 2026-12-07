@@ -19,7 +19,14 @@ import ru.potolki.draw.document.NumberPeriod
 import ru.potolki.draw.document.MAX_ORDER_NUMBER
 import ru.potolki.draw.document.formatOrderNumber
 import ru.potolki.draw.document.Project
-import ru.potolki.draw.document.ProjectJson
+import ru.potolki.draw.document.readLegacyProject
+import ru.potolki.draw.document.BackupFiles.Slot
+import ru.potolki.draw.document.BusinessBackup
+import ru.potolki.draw.photo.PhotoBackup
+import ru.potolki.draw.production.MaterialCatalog
+import ru.potolki.draw.production.MaterialStore
+import ru.potolki.draw.production.catalogFromJson
+import ru.potolki.draw.production.catalogToJson
 import java.io.File
 import java.io.FileNotFoundException
 import java.util.Locale
@@ -34,6 +41,8 @@ internal data class RoomLoad(
     val migrated: Boolean = false,
     /** Legacy data existed but could not be read; it was set aside, not overwritten. */
     val preservedRejected: Boolean = false,
+    val fromBackup: Boolean = false,
+    val readOnly: Boolean = false,
 )
 
 /**
@@ -44,32 +53,44 @@ internal data class RoomLoad(
  * write only the entities that actually changed — editing one ceiling touches one row, not the
  * whole 1000-order project.
  */
-internal class RoomProjectRepository(context: Context) {
-    private val db = AppDatabase.get(context)
+internal class RoomProjectRepository(context: Context, private val db: AppDatabase = AppDatabase.get(context)) {
     private val preferences = context.getSharedPreferences("drawing_editor", Context.MODE_PRIVATE)
     private val deviceCode by lazy { readDeviceCode(context.applicationContext) }
 
     fun loadProject(): RoomLoad {
-        val existing = runBlocking(Dispatchers.IO) { assembleOrNull() }
-        if (existing != null) return RoomLoad(existing)
-
-        // First run on the Room schema: import the legacy SharedPreferences project if present.
-        val legacy = preferences.getString(KEY_PROJECT, null)
-        if (legacy != null) {
-            val decoded = runCatching { ProjectJson.decode(legacy) }.getOrNull()
-            return if (decoded != null) {
-                writeAll(decoded)
-                preferences.edit().remove(KEY_PROJECT).remove(KEY_PROJECT_BACKUP).apply()
-                RoomLoad(decoded, migrated = true)
-            } else {
-                // Corrupt legacy data: keep it aside so nothing is lost, start from a clean project.
-                preferences.edit().putString(KEY_PROJECT_REJECTED, legacy).remove(KEY_PROJECT).apply()
-                val fresh = freshProject()
-                RoomLoad(fresh, preservedRejected = true)
-            }
+        val existing = numberTransaction { assembleOrNull() }
+        if (existing != null) return existing
+        val primary = preferences.getString(KEY_PROJECT, null)
+        val backup = preferences.getString(KEY_PROJECT_BACKUP, null)
+        if (primary != null || backup != null) {
+            val migrated = readLegacyProject(primary, backup)
+                ?: return RoomLoad(Project(), preservedRejected = true, readOnly = true)
+            writeAll(migrated.first)
+            val edit = preferences.edit()
+            if (migrated.second && primary != null) edit.putString(KEY_PROJECT_REJECTED, primary)
+            edit.remove(KEY_PROJECT).remove(KEY_PROJECT_BACKUP).apply()
+            return RoomLoad(migrated.first, migrated = true, fromBackup = migrated.second)
         }
-
         return RoomLoad(freshProject())
+    }
+
+    fun recoveryData(): String = numberTransaction {
+        val tables = JSONObject()
+        for (table in listOf("orders", "ceilings", "clients", "meta")) {
+            val rows = JSONArray()
+            db.query("SELECT * FROM " + table, emptyArray()).use { cursor ->
+                while (cursor.moveToNext()) {
+                    val row = JSONObject()
+                    cursor.columnNames.forEachIndexed { i, name -> row.put(name, cursor.getString(i) ?: JSONObject.NULL) }
+                    rows.put(row)
+                }
+            }
+            tables.put(table, rows)
+        }
+        JSONObject().put("format", "apriori-recovery").put("version", 1).put("tables", tables)
+            .put("project", preferences.getString(KEY_PROJECT, null))
+            .put("project_backup", preferences.getString(KEY_PROJECT_BACKUP, null))
+            .put("photos", JSONArray(photoSnapshot().map(PhotoBackup::toJson))).toString()
     }
 
     private fun freshProject(): Project {
@@ -77,6 +98,8 @@ internal class RoomProjectRepository(context: Context) {
         writeAll(first, pendingInitialOrder = true)
         return first
     }
+
+    fun updateComment(id: String, comment: String) { check(db.orderDao().updateComment(id, comment) == 1) }
 
     fun orderNumberFormat(): OrderNumberFormat = numberTransaction { readNumberFormat() }
 
@@ -176,40 +199,71 @@ internal class RoomProjectRepository(context: Context) {
                 val old = prevOrders[order.id]
                 if (old == null || old !== order) {
                     db.orderDao().upsert(order.toEntity())
-                    // Re-write this order's ceilings (positions may have shifted); drop removed ones.
-                    val prevCeilings = old?.ceilings?.associateBy { it.id } ?: emptyMap()
+                    // A metadata-only edit leaves the ceiling rows intact.
+                    val prevCeilings = old?.ceilings?.withIndex()?.associateBy { it.value.id }.orEmpty()
                     order.ceilings.forEachIndexed { index, ceiling ->
-                        db.ceilingDao().upsert(ceiling.toEntity(order.id, index))
+                        val before = prevCeilings[ceiling.id]
+                        if (before?.index != index || before.value !== ceiling) db.ceilingDao().upsert(ceiling.toEntity(order.id, index))
                     }
                     val nextCeilingIds = order.ceilings.mapTo(HashSet()) { it.id }
-                    prevCeilings.keys.filter { it !in nextCeilingIds }.forEach { db.ceilingDao().delete(it) }
+                    prevCeilings.keys.filter { it !in nextCeilingIds }.forEach { db.ceilingDao().delete(it, order.id) }
                 }
             }
             val nextOrderIds = project.orders.mapTo(HashSet()) { it.id }
-            prevOrders.keys.filter { it !in nextOrderIds }.forEach { db.orderDao().delete(it) }
+            prevOrders.keys.filter { it !in nextOrderIds }.forEach { id ->
+                db.ceilingDao().deleteForOrder(id)
+                db.orderDao().delete(id)
+            }
 
             db.metaDao().put(MetaEntity(KEY_ACTIVE_ORDER, project.activeOrderId))
         }
     }
 
-    private fun assembleOrNull(): Project? {
+    private fun assembleOrNull(): RoomLoad? {
         val orderEntities = db.orderDao().all()
-        if (orderEntities.isEmpty()) return null
         val clients = db.clientDao().all().map { it.toClient() }
         val ceilingsByOrder = db.ceilingDao().all().groupBy { it.orderId }
+        if (orderEntities.isEmpty() && clients.isEmpty() && ceilingsByOrder.isEmpty()) return null
         val orders = orderEntities.mapNotNull { entity ->
             val ceilings = ceilingsByOrder[entity.id].orEmpty().mapNotNull { row ->
-                runCatching { row.toDrawing() }.getOrNull()
+                runCatching { row.toDrawing().also { require(it.id == row.id) } }.getOrNull()
             }
             if (ceilings.isEmpty()) null else entity.toOrder(ceilings)
         }
-        if (orders.isEmpty()) return null
+        if (orders.isEmpty()) return RoomLoad(Project(clients = ClientDirectory(clients)), readOnly = true)
         val active = db.metaDao().get(KEY_ACTIVE_ORDER)
         val activeId = active?.takeIf { id -> orders.any { it.id == id } } ?: orders.first().id
-        return Project(orders = orders, activeOrderId = activeId, clients = ClientDirectory(clients))
+        val incomplete = orders.size != orderEntities.size || orders.sumOf { it.ceilings.size } != orderEntities.sumOf { ceilingsByOrder[it.id].orEmpty().size }
+        return RoomLoad(Project(orders, activeId, ClientDirectory(clients)), readOnly = incomplete)
     }
 
-    private fun writeAll(project: Project, pendingInitialOrder: Boolean = false) = runBlocking(Dispatchers.IO) {
+    fun captureBackup(): BusinessBackup = numberTransaction {
+        val loaded = assembleOrNull()
+        require(loaded != null && !loaded.readOnly) { "Часть заказов не удалось прочитать." }
+        val catalog = db.metaDao().get(MaterialStore.KEY)?.let { catalogFromJson(JSONObject(it)) } ?: MaterialCatalog()
+        BusinessBackup(System.currentTimeMillis(), loaded.project, catalog, photoSnapshot())
+    }
+
+    private fun photoSnapshot(): List<PhotoBackup> = db.photoDao().let { photos ->
+        photos.headers().map { header -> PhotoBackup.fromJpeg(header.toPhoto(), requireNotNull(photos.jpeg(header.id))) }
+    }
+
+    fun previousBackupSlot(): Slot? = numberTransaction {
+        when (db.metaDao().get(KEY_PREVIOUS_BACKUP)) {
+            Slot.BeforeRestore.name -> Slot.BeforeRestore
+            Slot.Alternate.name -> Slot.Alternate
+            else -> null
+        }
+    }
+
+    fun restoreBackup(backup: BusinessBackup, previousSlot: Slot? = null) {
+        writeAll(backup.project, catalog = backup.catalog, previousSlot = previousSlot, photos = backup.photos,
+            pendingInitialOrder = backup.project.orders.size == 1 && backup.project.current.number == 0)
+    }
+
+    private fun writeAll(project: Project, pendingInitialOrder: Boolean = false, catalog: MaterialCatalog? = null,
+        previousSlot: Slot? = null, photos: List<PhotoBackup>? = null,
+    ) = runBlocking(Dispatchers.IO) {
         db.runInTransaction {
             db.ceilingDao().clear()
             db.orderDao().clear()
@@ -222,12 +276,23 @@ internal class RoomProjectRepository(context: Context) {
                 }
             }
             db.metaDao().put(MetaEntity(KEY_ACTIVE_ORDER, project.activeOrderId))
-            if (pendingInitialOrder) db.metaDao().put(MetaEntity(KEY_PENDING_INITIAL_ORDER, project.activeOrderId))
+            db.metaDao().put(MetaEntity(KEY_PENDING_INITIAL_ORDER, if (pendingInitialOrder) project.activeOrderId else ""))
+            if (previousSlot != null) db.metaDao().put(MetaEntity(KEY_PREVIOUS_BACKUP, previousSlot.name))
+            if (catalog != null) db.metaDao().put(MetaEntity(MaterialStore.KEY, catalogToJson(catalog).toString()))
+            if (photos != null) {
+                val dao = db.photoDao()
+                dao.deleteAll()
+                photos.forEach { saved ->
+                    val photo = saved.photo
+                    dao.insert(PhotoEntity(photo.id, photo.createdAt, photo.links.encode(), saved.jpeg(), photo.comment))
+                }
+            }
         }
     }
 
     private companion object {
         const val KEY_ACTIVE_ORDER = "activeOrderId"
+        const val KEY_PREVIOUS_BACKUP = "previous-backup-slot"
         const val KEY_PENDING_INITIAL_ORDER = "pendingInitialOrder"
         const val KEY_PROJECT = "project"
         const val KEY_PROJECT_BACKUP = "project_backup"
