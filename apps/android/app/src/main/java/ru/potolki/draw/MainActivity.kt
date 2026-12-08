@@ -55,6 +55,8 @@ class MainActivity : ComponentActivity() {
             }
             LaunchedEffect(Unit) {
                 if (!showSplash) return@LaunchedEffect
+                // Draw the splash before loading and measuring the main screen.
+                withFrameNanos { }
                 withFrameNanos { }
                 prepareApp = true
                 delay(STARTUP_SPLASH_DURATION_MS)
