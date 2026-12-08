@@ -244,7 +244,7 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
                                     if (updated != null) {
                                         creationError = null
                                         project = updated
-                                        route = Route.CeilingRoute(updated.current.id, updated.current.activeCeilingId)
+                                        route = Route.OrderRoute(updated.current.id)
                                     } else {
                                         creationError = "Укажите код планшета и настройте нумерацию в разделе «Настройки»."
                                     }
@@ -411,12 +411,12 @@ private fun AppDrawer(current: Route, expanded: Boolean, onToggle: () -> Unit, o
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.outlineVariant)
             DrawerEntry("Заказы", R.drawable.ic_orders, section is Route.Orders || section is Route.OrderRoute || section is Route.DrawingPhotos, expanded) { onNavigate(Route.Orders()) }
-            DrawerEntry("Фото", R.drawable.ic_photo_camera, section == Route.Photos, expanded) { onNavigate(Route.Photos) }
             DrawerEntry("Клиенты", R.drawable.ic_person, current is Route.Clients, expanded) { onNavigate(Route.Clients) }
             DrawerEntry("Материалы", R.drawable.ic_tag, current is Route.Materials, expanded) { onNavigate(Route.Materials) }
             DrawerEntry("Резервные копии", R.drawable.ic_backup, current is Route.Backups, expanded) { onNavigate(Route.Backups) }
             DrawerEntry("Обмен данными", R.drawable.ic_sync, current is Route.Exchange, expanded) { onNavigate(Route.Exchange) }
             DrawerEntry("Настройки", R.drawable.ic_settings, current is Route.Settings, expanded) { onNavigate(Route.Settings) }
+            DrawerEntry("Фото", R.drawable.ic_photo_camera, section == Route.Photos, expanded) { onNavigate(Route.Photos) }
         }
     }
 }
@@ -879,11 +879,13 @@ private fun OrdersScreen(
             SnackbarHost(hostState = snackbarHostState, modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 84.dp))
 
             if (!periodOpen && !clientFilterOpen) {
+                val newOrderLabel = "Новый заказ"
                 ExtendedFloatingActionButton(
                     onClick = onCreateOrder,
                     icon = { Icon(painterResource(R.drawable.ic_add), contentDescription = null) },
-                    text = { Text("Новый заказ") },
-                    modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp),
+                    text = { Text(newOrderLabel) },
+                    modifier = Modifier.align(Alignment.BottomEnd).navigationBarsPadding().padding(16.dp)
+                        .semantics { contentDescription = newOrderLabel },
                 )
             }
         }
