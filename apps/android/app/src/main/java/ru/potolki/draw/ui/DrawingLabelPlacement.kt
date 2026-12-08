@@ -7,7 +7,11 @@ import kotlin.math.sqrt
 
 internal data class LabelLine(val start: Offset, val end: Offset)
 
-internal fun dimensionLabelCandidates(anchor: Offset, outward: Offset, density: Float): List<Offset> {
+internal const val DIMENSION_OFFSET_PREFS = "drawing_display"
+internal const val DIMENSION_OFFSET_KEY = "dimension_offset_dp"
+internal const val DEFAULT_DIMENSION_OFFSET = 64
+
+internal fun dimensionLabelCandidates(anchor: Offset, outward: Offset, density: Float, preferredOffset: Float = 64f): List<Offset> {
     val tangent = Offset(-outward.y, outward.x)
     fun candidates(distancesDp: List<Float>): List<Offset> {
         val distances = distancesDp.map { it * density }
@@ -19,7 +23,9 @@ internal fun dimensionLabelCandidates(anchor: Offset, outward: Offset, density: 
                 }
             }
     }
-    return candidates(listOf(64f, 52f, 40f, 28f)) + candidates(listOf(84f, 104f))
+    val shift = preferredOffset - 64f
+    return candidates(listOf(64f, 52f, 40f, 28f).map { (it + shift).coerceAtLeast(12f) }) +
+        candidates(listOf(84f + shift, 104f + shift))
 }
 
 internal fun ovalEdgeTowards(center: Offset, size: Size, target: Offset): Offset {
@@ -66,6 +72,11 @@ private fun lineIntersectsRect(line: LabelLine, rect: Rect): Boolean {
         clip(line.start.y, delta.y, rect.top, rect.bottom)
 }
 
+internal fun dimensionSourceVisible(viewport: Rect, lines: List<LabelLine>, bounds: Rect?): Boolean {
+    if (bounds != null && !bounds.overlaps(viewport)) return false
+    return lines.isEmpty() || lines.any { lineIntersectsRect(it, viewport) }
+}
+
 internal fun drawingLabelBounds(center: Offset, size: Size): Rect {
     val halfWidth = size.width / 2f
     val halfHeight = size.height / 2f
@@ -79,12 +90,32 @@ internal fun findDrawingLabelPosition(
     obstacles: List<Rect>,
     lines: List<LabelLine> = emptyList(),
     leaderAnchor: Offset? = null,
-): Offset? = candidates.firstOrNull { center ->
+    lineClearance: Float = 2f,
+): Offset? {
+    fun fits(center: Offset): Boolean {
     val bounds = drawingLabelBounds(center, size)
     val leader = leaderAnchor?.let { LabelLine(it, roundedLabelEdgeTowards(center, size, it)) }
-    bounds.left >= viewport.left && bounds.right <= viewport.right &&
+    return bounds.left >= viewport.left && bounds.right <= viewport.right &&
         bounds.top >= viewport.top && bounds.bottom <= viewport.bottom &&
         obstacles.none { it.overlaps(bounds) } &&
-        lines.none { lineIntersectsRect(it, bounds) } &&
+        lines.none { lineIntersectsRect(it, bounds.inflate(lineClearance)) } &&
         (leader == null || obstacles.none { !it.contains(leader.start) && lineIntersectsRect(leader, it) })
+    }
+    candidates.firstOrNull(::fits)?.let { return it }
+    if (viewport.width < size.width || viewport.height < size.height) return null
+    val origin = leaderAnchor ?: candidates.firstOrNull() ?: return null
+    val minX = viewport.left + size.width / 2f
+    val maxX = viewport.right - size.width / 2f
+    val minY = viewport.top + size.height / 2f
+    val maxY = viewport.bottom - size.height / 2f
+    val columns = minOf(24, maxOf(1, ((maxX - minX) / maxOf(12f, size.width / 2f)).toInt() + 1))
+    val rows = minOf(24, maxOf(1, ((maxY - minY) / maxOf(12f, size.height / 2f)).toInt() + 1))
+    val fallback = buildList {
+        for (row in 0 until rows) for (column in 0 until columns) {
+            val x = if (columns == 1) (minX + maxX) / 2f else minX + (maxX - minX) * column / (columns - 1)
+            val y = if (rows == 1) (minY + maxY) / 2f else minY + (maxY - minY) * row / (rows - 1)
+            add(Offset(x, y))
+        }
+    }
+    return fallback.sortedBy { (it - origin).getDistanceSquared() }.firstOrNull(::fits)
 }

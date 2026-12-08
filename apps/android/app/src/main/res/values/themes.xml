@@ -1,4 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <style name="Theme.PotolkiDraw" parent="android:Theme.Material.Light.NoActionBar" />
+
+    <style name="Theme.PotolkiDraw.StartingBase" parent="Theme.PotolkiDraw">
+        <item name="android:windowBackground">@color/apriori_brand_background</item>
+        <item name="android:statusBarColor">@color/apriori_brand_background</item>
+        <item name="android:navigationBarColor">@color/apriori_brand_background</item>
+        <item name="android:windowLightStatusBar">false</item>
+        <item name="android:windowLightNavigationBar">false</item>
+    </style>
+
+    <style name="Theme.PotolkiDraw.Starting" parent="Theme.PotolkiDraw.StartingBase" />
 </resources>

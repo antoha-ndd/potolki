@@ -52,6 +52,8 @@ internal fun buildDrawingTemplate(kind: DrawingTemplateKind, first: String, seco
         measuredSides = if (measured) points.indices.associateWith { points[it].dist(points[(it + 1) % points.size]) } else emptyMap(),
         measuredAngles = if (kind == DrawingTemplateKind.Rectangle) points.indices.associateWith { 90.0 } else emptyMap(),
         curvedEdges = if (kind == DrawingTemplateKind.Circle || kind == DrawingTemplateKind.Ellipse) points.indices.toSet() else emptySet(),
+        unconfirmedSides = if (kind == DrawingTemplateKind.Rectangle) setOf(2, 3) else emptySet(),
+        unconfirmedAngles = if (kind == DrawingTemplateKind.Rectangle) points.indices.toSet() else emptySet(),
     )
 }
 

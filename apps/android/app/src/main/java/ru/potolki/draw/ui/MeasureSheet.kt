@@ -88,6 +88,7 @@ internal fun MeasureSheet(
     onDeleteSide: (() -> Unit)? = null,
     onDeleteVertex: (() -> Unit)? = null,
     onToggleDiagonal: (() -> Unit)? = null,
+    materialFields: (@Composable () -> Unit)? = null,
     vertexNames: Map<Int, String> = emptyMap(),
     modifier: Modifier = Modifier,
 ) {
@@ -160,6 +161,9 @@ internal fun MeasureSheet(
                     },
                     acceptEnabled = value != null,
                 )
+
+                Spacer(Modifier.height(12.dp))
+                materialFields?.invoke()
 
                 Spacer(Modifier.height(24.dp))
                 if (!confirmingReset) {

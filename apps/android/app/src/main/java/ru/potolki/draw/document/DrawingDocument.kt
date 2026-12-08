@@ -102,6 +102,9 @@ data class DrawingContour(
     val isCutout: Boolean = false,
     val hasPreliminaryCompensation: Boolean = false,
     val curvedEdges: Set<Int> = emptySet(),
+    val positioningWalls: List<Int> = emptyList(),
+    val unconfirmedSides: Set<Int> = emptySet(),
+    val unconfirmedAngles: Set<Int> = emptySet(),
 ) {
     val constructionVertexNames: Map<Int, String> get() = vertices.indices
         .filter(::isConstructionVertex)

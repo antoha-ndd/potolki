@@ -8,6 +8,8 @@ import kotlin.math.sin
 
 internal enum class FormAnchor { Corner, Wall, Centre, Source }
 
+internal val wallPositionedKinds = setOf(FormKind.Circle, FormKind.RectHole, FormKind.Ellipse, FormKind.Rectangle)
+
 internal enum class FormKind(
     val title: String, val anchor: FormAnchor,
     val firstLabel: String? = null, val secondLabel: String? = null,
@@ -35,6 +37,7 @@ internal data class FormInput(
     val kind: FormKind, val index: Int, val end: Int,
     val first: String, val second: String, val x: String, val y: String,
     val sourceId: String? = null, val angle: String = "0",
+    val wallDistance1: String = "", val wallDistance2: String = "",
 ) {
     fun withStartVertex(vertex: Int) = copy(index = vertex,
         end = if (kind == FormKind.Level && end == vertex) index else end)
@@ -56,6 +59,12 @@ internal class FormEditing(
     val names = contour.constructionVertexNames
     private val walls = points.indices.filterNot { it in contour.curvedEdges }
     private val sourceFits = mutableMapOf<String, DrawingMeasurements>()
+
+    fun withMaterials(document: DrawingDocument): FormEditing = FormEditing(
+        origin = origin.edit(origin.document.copy(cutSpec = document.cutSpec)), contour = contour, ready = ready,
+        sources = sources, workingDocument = workingDocument.copy(cutSpec = document.cutSpec), existingId = id,
+        editedContour = editedContour, preserveAllMeasurements = preserveAllMeasurements, openedLine = openedLine,
+    )
 
     private fun fittedSource(source: DrawingDocument) = sourceFits.getOrPut(source.id) {
         drawingMeasurements(source.base, emptyList())
@@ -85,11 +94,13 @@ internal class FormEditing(
         FormAnchor.Corner -> input.index in names &&
             (input.kind != FormKind.Level || (input.end in names && input.end != input.index))
         FormAnchor.Wall -> input.index in walls
-        FormAnchor.Centre, FormAnchor.Source -> true
+        FormAnchor.Centre -> input.kind !in wallPositionedKinds || (input.index in walls && input.end in walls && input.index != input.end)
+        FormAnchor.Source -> true
     }
 
     fun newInput(kind: FormKind): FormInput = initial(kind).let {
-        if (kind.anchor == FormAnchor.Corner || kind.anchor == FormAnchor.Wall) it.copy(index = -1, end = -1) else it
+        if (kind.anchor == FormAnchor.Corner || kind.anchor == FormAnchor.Wall || kind in wallPositionedKinds)
+            it.copy(index = -1, end = -1, wallDistance1 = "", wallDistance2 = "") else it
     }
 
     fun initial(kind: FormKind, vertex: Int? = null, edge: Int? = null): FormInput {
@@ -117,19 +128,51 @@ internal class FormEditing(
             for (fy in listOf(.5, .25, .75, .125, .875)) for (fx in listOf(.5, .25, .75, .125, .875)) {
                 val candidate = input.copy(x = (left + w * fx).fieldText(), y = (bottom + h * fy).fieldText())
                 try {
-                    cutout(candidate, size, size)
-                    return candidate
+                    val prepared = withReferenceWalls(candidate)
+                    cutout(prepared, size, size)
+                    return prepared
                 } catch (_: IllegalArgumentException) {
                     // Another position may fit this cutout.
                 }
             }
         }
-        return input
+        return withReferenceWalls(input)
     }
 
     fun placeOnCanvas(input: FormInput, point: Vec2): FormInput {
         val offset = if (input.kind.anchor == FormAnchor.Source) point - points.first() else point
         return input.copy(x = offset.x.fieldText(), y = offset.y.fieldText())
+    }
+
+    fun selectReferenceWall(input: FormInput, index: Int, second: Boolean): FormInput {
+        val wall = contour.objectWalls().firstOrNull { it.index == index } ?: return input
+        val center = runCatching { resolvedCenter(input) }.getOrElse { input.position() }
+        val distance = wall.offset(center).coerceAtLeast(0.0).fieldText()
+        return if (second) input.copy(end = index, wallDistance2 = distance)
+        else input.copy(index = index, wallDistance1 = distance)
+    }
+
+    fun withReferenceWalls(input: FormInput, preferred: List<Int> = emptyList()): FormInput {
+        if (input.kind !in wallPositionedKinds) return input
+        val center = input.position()
+        val sides = contour.objectWalls().sortedBy { it.distance(center) }
+        val first = sides.firstOrNull { it.index == preferred.getOrNull(0) } ?: sides.firstOrNull()
+            ?: return input.copy(index = -1, end = -1)
+        val second = sides.firstOrNull { it.index == preferred.getOrNull(1) && wallsHaveUsableAngle(first, it) }
+            ?: sides.firstOrNull { wallsHaveUsableAngle(first, it) }
+            ?: return input.copy(index = first.index, end = -1)
+        return input.copy(index = first.index, end = second.index,
+            wallDistance1 = first.offset(center).coerceAtLeast(0.0).fieldText(),
+            wallDistance2 = second.offset(center).coerceAtLeast(0.0).fieldText())
+    }
+
+    private fun resolvedCenter(input: FormInput): Vec2 {
+        if (input.kind !in wallPositionedKinds) return input.position()
+        val sides = contour.objectWalls()
+        val first = requireNotNull(sides.firstOrNull { it.index == input.index }) { "Выберите первую стену" }
+        val second = requireNotNull(sides.firstOrNull { it.index == input.end }) { "Выберите вторую стену" }
+        return centerFromWalls(first, input.wallDistance1.formNumber("Расстояние до первой стены"),
+            second, input.wallDistance2.formNumber("Расстояние до второй стены"))
     }
 
     fun canvasPosition(input: FormInput): Vec2? {
@@ -169,12 +212,14 @@ internal class FormEditing(
             FormKind.Circle, FormKind.RectHole, FormKind.Ellipse -> {
                 val vertices = cutout(input, a, b)
                 doc.copy(contours = doc.contours + DrawingContour(id = id, name = kind.title, vertices = vertices,
-                    closed = true, isCutout = true, curvedEdges = if (kind == FormKind.RectHole) emptySet() else vertices.indices.toSet()))
+                    closed = true, isCutout = true, curvedEdges = if (kind == FormKind.RectHole) emptySet() else vertices.indices.toSet(),
+                    positioningWalls = listOf(input.index, input.end)))
             }
             FormKind.Rectangle -> {
-                val offset = input.position() - Vec2(a / 2, b / 2)
+                val offset = resolvedCenter(input) - Vec2(a / 2, b / 2)
                 val vertices = DrawingForms.rectangle(a, b).map { it + offset }
-                doc.copy(contours = doc.contours + DrawingContour(id = id, name = "Доп. форма", vertices = vertices, closed = true))
+                doc.copy(contours = doc.contours + DrawingContour(id = id, name = "Доп. форма", vertices = vertices, closed = true,
+                    positioningWalls = listOf(input.index, input.end)))
             }
             FormKind.Combine, FormKind.PolygonHole -> combine(input)
             FormKind.Remove -> removeDrawingVertex(doc, contour, i, title = kind.title)
@@ -222,7 +267,7 @@ internal class FormEditing(
             FormKind.Ellipse -> DrawingEdits.CutoutShape.ELLIPSE
             else -> DrawingEdits.CutoutShape.RECTANGLE
         }
-        return DrawingEdits.placeCutout(points, shape, input.position(), a, b, holes)
+        return DrawingEdits.placeCutout(points, shape, resolvedCenter(input), a, b, holes)
     }
 
     private fun combine(input: FormInput): DrawingDocument {
@@ -268,6 +313,19 @@ internal class FormEditing(
             measuredSides = vertices.indices.associateWith { vertices[it].dist(vertices[(it + 1) % vertices.size]) },
             curvedEdges = curves + if (sameOrder) contour.curvedEdges else carryCurveSegments(points, contour.curvedEdges, vertices),
             hasPreliminaryCompensation = contour.hasPreliminaryCompensation || kind == FormKind.AntiLens || preliminary)
+        val retainedSides = modified.measuredSides.toMutableMap()
+        val unconfirmedSides = vertices.indices.filterTo(mutableSetOf()) { index ->
+            if (index in modified.curvedEdges) return@filterTo false
+            val from = vertices[index]
+            val to = vertices[(index + 1) % vertices.size]
+            val previous = points.indices.firstOrNull { old ->
+                points[old].dist(from) < 1e-6 && points[(old + 1) % points.size].dist(to) < 1e-6
+            }
+            if (previous != null && previous !in contour.unconfirmedSides) {
+                contour.measuredSides[previous]?.let { retainedSides[index] = it }
+            }
+            previous == null || previous !in contour.measuredSides || previous in contour.unconfirmedSides
+        }
         val measuredAngles = contour.measuredAngles.mapNotNull { (index, angle) ->
             if (index == replacedVertex || !contour.isCorner(index)) return@mapNotNull null
             val point = points[index]
@@ -279,7 +337,12 @@ internal class FormEditing(
             val newNext = (vertices[(mapped + 1) % vertices.size] - point).normalized()
             if (previous.dist(newPrevious) > 1e-6 || next.dist(newNext) > 1e-6) null else mapped to angle
         }.toMap()
-        return doc.withContourEdit(kind.title, contour, modified.copy(measuredAngles = measuredAngles), sameVertexOrder = sameOrder)
+        val unconfirmedAngles = measuredAngles.keys.filterTo(mutableSetOf()) { index ->
+            val previous = points.indexOfFirst { it.dist(vertices[index]) < 1e-6 }
+            previous in contour.unconfirmedAngles
+        }
+        return doc.withContourEdit(kind.title, contour, modified.copy(measuredSides = retainedSides, measuredAngles = measuredAngles,
+            unconfirmedSides = unconfirmedSides, unconfirmedAngles = unconfirmedAngles), sameVertexOrder = sameOrder)
     }
 }
 

@@ -237,7 +237,9 @@ private fun survivingContour(
         else null
     }
     return before.copy(vertices = points, closed = closed, fixedGeometry = closed && before.fixedGeometry,
-        measuredSides = sides, measuredAngles = angles, diagonals = diagonals, curvedEdges = curves)
+        measuredSides = sides, measuredAngles = angles, diagonals = diagonals, curvedEdges = curves,
+        unconfirmedSides = sides.keys.filterTo(mutableSetOf()) { source[it] in before.unconfirmedSides },
+        unconfirmedAngles = angles.keys.filterTo(mutableSetOf()) { source[it] in before.unconfirmedAngles })
 }
 
 internal fun drawingDiagonalTarget(contour: DrawingContour, first: Int, second: Int): MeasureSelection? {

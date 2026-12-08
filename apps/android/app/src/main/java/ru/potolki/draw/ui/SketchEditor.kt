@@ -157,6 +157,10 @@ private fun CeilingSketchEditor(
     var formEditing by remember { mutableStateOf<FormEditing?>(null) }
     var formInput by remember { mutableStateOf<FormInput?>(null) }
     var selectedFormId by remember { mutableStateOf<String?>(null) }
+    var selectedFormSide by remember { mutableStateOf<Int?>(null) }
+    var curveEditor by remember { mutableStateOf<Int?>(null) }
+    var materialPicker by remember { mutableStateOf<Pair<Int, String>?>(null) }
+    var perimeterOffer by remember { mutableStateOf<Pair<Int, MaterialProduct>?>(null) }
     var selectedOutlineEdge by remember { mutableStateOf<Int?>(null) }
     var formProblem by remember { mutableStateOf<String?>(null) }
     var anglesVisible by remember { mutableStateOf(false) }
@@ -178,7 +182,7 @@ private fun CeilingSketchEditor(
     var compactPanel by remember(dialog) { mutableStateOf(false) }
     val formPanelOpen = dialog == ToolDialog.Form || dialog == ToolDialog.FormList
     val templatePanelOpen = dialog == ToolDialog.Template
-    val inlinePanelOpen = objectPanelOpen || formPanelOpen || templatePanelOpen
+    val inlinePanelOpen = objectPanelOpen || formPanelOpen || templatePanelOpen || curveEditor != null || materialPicker != null
     fun closeTemplate() {
         pendingTemplate = null
         dialog = null
@@ -191,6 +195,8 @@ private fun CeilingSketchEditor(
         formEditing = null
         formInput = null
         selectedFormId = null
+        selectedFormSide = null
+        perimeterOffer = null
         selectedOutlineEdge = null
         formProblem = null
         message = null
@@ -222,7 +228,7 @@ private fun CeilingSketchEditor(
     val cutoutLoops = remember(doc.contours) { doc.contours.filter { it.isCutout }.map { it.vertices } }
     val netArea = measurements.areaCm2
     val cutSpec = doc.cutSpec ?: CutSpec()
-    val exportReady = measurements.ready
+    val exportReady = measurements.ready || measurements.confirmedReady
     val productionObjects = remember(doc.objects, objectWalls) { doc.objects.map { it.resolveObjectWall(objectWalls) } }
     val cutResult = remember(exportReady, display, cutoutLoops, cutSpec, productionObjects) {
         if (exportReady) calculateCut(display, cutoutLoops, cutSpec, productionObjects) else CutResult()
@@ -273,6 +279,11 @@ private fun CeilingSketchEditor(
         // Правки живут в памяти до явного сохранения — автосохранения нет.
         objectSnackbar.currentSnackbarData?.dismiss()
         if (formPanelOpen) closeForm()
+        history = history.edit(next)
+    }
+    fun commitMaterial(next: DrawingDocument) {
+        objectSnackbar.currentSnackbarData?.dismiss()
+        if (formPanelOpen) formEditing = formEditing?.withMaterials(next)
         history = history.edit(next)
     }
     fun save() {
@@ -377,6 +388,9 @@ private fun CeilingSketchEditor(
     var hitContourLineEditor by remember { mutableStateOf<Pair<FormEditing, FormInput>?>(null) }
     var hitFormPoint by remember { mutableStateOf<Vec2?>(null) }
     fun closeCurrentEditor() {
+        materialPicker = null
+        curveEditor = null
+        perimeterOffer = null
         if (formPanelOpen) closeForm(cancel = formProblem != null)
         if (objectPanelOpen) closeObjectPanel()
         if (templatePanelOpen) closeTemplate()
@@ -389,6 +403,10 @@ private fun CeilingSketchEditor(
             point, tolerance, display, includeHistory)
 
     fun openExistingForm(id: String, contourLine: Pair<FormEditing, FormInput>? = hitContourLineEditor, hitPoint: Vec2? = null) {
+        fun hitSide(): Int? = if (id == "contourLine" && hitPoint != null && displayContour != null && display.isNotEmpty()) {
+            display.indices.minByOrNull { i -> formHitDistance(hitPoint, listOf(display[i], display[(i + 1) % display.size]), false) }
+                ?.let { displayContour.materialEdgeStart(it) }
+        } else null
         val outline = doc.contours.firstOrNull { "contour:${it.id}" == id }
         val outlineEdge = if (hitPoint != null && outline != null && outline.vertices.size >= 2) {
             val outlinePoints = outline.vertices
@@ -405,7 +423,10 @@ private fun CeilingSketchEditor(
             val active = formEditing?.editedContour
             val target = contourLine?.first?.editedContour
             if (active == target ||
-                (formEditing?.origin !== history && target == history.document.formHistory.lastOrNull())) return
+                (formEditing?.origin !== history && target == history.document.formHistory.lastOrNull())) {
+                selectedFormSide = hitSide()
+                return
+            }
         }
         val contour = displayContour ?: return
         val sources = orderCeilings.filter { it.id != doc.id && it.base?.closed == true }
@@ -431,6 +452,7 @@ private fun CeilingSketchEditor(
         formEditing = editor?.first
         formInput = editor?.second
         selectedFormId = id
+        selectedFormSide = hitSide()
         selectedOutlineEdge = outlineEdge
         formProblem = null
         selectFormEnd = false
@@ -521,8 +543,14 @@ private fun CeilingSketchEditor(
         if (item.index !in points.indices) return
         if (item.mode in listOf(MeasureMode.Angle, MeasureMode.Steps) && !contour.isCorner(item.index)) return
         val next = when (item.mode) {
-            MeasureMode.Side -> contour.copy(measuredSides = if (value == null) contour.measuredSides - item.index else contour.measuredSides + (item.index to value))
-            MeasureMode.Angle, MeasureMode.Steps -> contour.copy(measuredAngles = if (value == null) contour.measuredAngles - item.index else contour.measuredAngles + (item.index to value))
+            MeasureMode.Side -> contour.copy(
+                measuredSides = if (value == null) contour.measuredSides - item.index else contour.measuredSides + (item.index to value),
+                unconfirmedSides = contour.unconfirmedSides - item.index,
+            )
+            MeasureMode.Angle, MeasureMode.Steps -> contour.copy(
+                measuredAngles = if (value == null) contour.measuredAngles - item.index else contour.measuredAngles + (item.index to value),
+                unconfirmedAngles = contour.unconfirmedAngles - item.index,
+            )
             MeasureMode.Diagonal -> contour.copy(diagonals = contour.diagonals.filterNot {
                 minOf(it.from, it.to) == item.index && maxOf(it.from, it.to) == item.other
             } +
@@ -556,6 +584,8 @@ private fun CeilingSketchEditor(
 
     BackHandler {
         when {
+            materialPicker != null -> materialPicker = null
+            curveEditor != null -> curveEditor = null
             choosingFormAnchor -> { choosingFormAnchor = false; pendingFormAnchor = null }
             choosingPosition -> choosingPosition = false
             formPanelOpen -> closeForm(cancel = formProblem != null)
@@ -585,7 +615,7 @@ private fun CeilingSketchEditor(
             !measurements.cutoutsValid -> "После изменения контура проверьте расположение вырезов"
             conflict -> measurementIssue?.let { "Промеры не сходятся\n${it.label(count)}" }
                 ?: "Промеры не сходятся"
-            !exportReady -> "Не хватает промеров"
+            !measurements.confirmedReady -> measurements.statusLabel
             else -> null
         }
     }
@@ -681,6 +711,11 @@ private fun CeilingSketchEditor(
     fun selectSide(index: Int, allowOpenMeasure: Boolean = false) {
         edge = index
         vertex = null
+        if (closed && index in curvedEdges && base != null) {
+            selection = null
+            curveEditor = base.materialEdgeStart(index)
+            return
+        }
         if ((closed || allowOpenMeasure) && index !in curvedEdges) {
             if (selection == null) showInitial = false
             selection = MeasureSelection(MeasureMode.Side, index)
@@ -713,14 +748,19 @@ private fun CeilingSketchEditor(
         when (hit) {
             is SketchHit.Object -> openObjectEditor(hit.id)
             is SketchHit.Form -> openExistingForm(hit.id)
-            is SketchHit.Curve -> findContourEditor(hit.anchor, 0.01, includeHistory = true)?.let {
-                openExistingForm("contourLine", it)
+            is SketchHit.Curve -> {
+                val form = findContourEditor(hit.anchor, 0.01, includeHistory = true)
+                if (form != null) openExistingForm("contourLine", form, hitPoint = hit.anchor)
+                else {
+                    val side = curvedEdges.minByOrNull { i -> formHitDistance(hit.anchor, listOf(display[i], display[(i + 1) % display.size]), false) }
+                    if (side != null) { closeCurrentEditor(); selectSide(side) }
+                }
             }
             is SketchHit.Side -> {
                 val a = display.getOrNull(hit.index)
                 val b = if (display.isEmpty()) null else display[(hit.index + 1) % display.size]
                 val form = if (a != null && b != null) findContourEditor((a + b) * 0.5, 0.01, includeHistory = true) else null
-                if (form != null) openExistingForm("contourLine", form) else {
+                if (form != null) openExistingForm("contourLine", form, hitPoint = (requireNotNull(a) + requireNotNull(b)) * 0.5) else {
                     closeCurrentEditor()
                     selectSide(hit.index, allowOpenMeasure = true)
                 }
@@ -835,7 +875,11 @@ private fun CeilingSketchEditor(
         val edit = formEditing
         val input = formInput
         val formAnchors = remember(edit, input?.kind, input?.index, input?.end, selectFormEnd, choosingFormAnchor, pendingFormAnchor) {
-            if (!choosingFormAnchor || edit == null || input == null) null else when (input.kind.anchor) {
+            if (!choosingFormAnchor || edit == null || input == null) null
+            else if (input.kind in wallPositionedKinds) {
+                SketchAnchors(edit.contour.vertices, walls = edit.contour.objectWalls().map { it.index }.toSet(),
+                    selectedWall = pendingFormAnchor)
+            } else when (input.kind.anchor) {
                 FormAnchor.Wall -> SketchAnchors(edit.contour.vertices, walls = edit.anchors(input.kind).toSet(),
                     selectedWall = pendingFormAnchor)
                 FormAnchor.Corner -> {
@@ -852,7 +896,7 @@ private fun CeilingSketchEditor(
         val arcDimensions = remember(base, displayContour, doc.contours, doc.formHistory) {
             val main = displayContour?.let { curveDimensions(it, base ?: it, doc.formHistory) }.orEmpty()
             main.map { it.copy(hit = SketchHit.Curve(it.anchor)) } + doc.contours.flatMap { contour ->
-                curveDimensions(contour).map { it.copy(hit = SketchHit.Form("contour:${contour.id}")) }
+                curveDimensions(contour).map { it.copy(hit = SketchHit.Form("contour:${contour.id}"), edgeStart = null) }
             }
         }
         val highlightedFormLine = if (!formPanelOpen || choosingFormAnchor) emptyList() else when {
@@ -892,17 +936,26 @@ private fun CeilingSketchEditor(
                     placementPoint = if (placeFormOnPlan && input != null) edit?.canvasPosition(input) else null,
                     closed = closed, modifier = Modifier.fillMaxSize(),
                     emptyHint = null,
-                    sides = (0 until count).map { base?.measuredSides?.get(it) },
+                    sides = (0 until count).map { index ->
+                        base?.takeIf { index !in it.unconfirmedSides }?.measuredSides?.get(index)
+                    },
+                    profileSides = points.indices.filter { doc.sideMaterial(it, "profiles") != null }.toSet(),
+                    harpoonSides = points.indices.filter { doc.sideMaterial(it, "harpoons") != null }.toSet(),
                     angles = when {
                         selection != null && showInitial && closed -> SketchGeometry.interiorAnglesDeg(points)
                         curvedEdges.isNotEmpty() && displayContour != null -> displayContour.angles.map { it.computedDeg }
                         else -> solved?.interiorAnglesDeg
                     },
                     curveDimensions = arcDimensions,
+                    formWallDimensions = displayContour?.let { contour ->
+                        doc.contours.flatMap { formWallDimensions(contour, it) }
+                    }.orEmpty(),
                     labelBottomInsetPx = if (inlinePanelOpen) 0f else footerHeightPx.toFloat(),
                     labelObstacles = labelObstacles,
                     showAngles = formAnchors == null && anglesVisible,
-                    measuredAngles = if (formAnchors == null) base?.measuredAngles.orEmpty() else emptyMap(),
+                    measuredAngles = if (formAnchors == null) base?.let { contour ->
+                        contour.measuredAngles.filterKeys { it !in contour.unconfirmedAngles }
+                    }.orEmpty() else emptyMap(),
                     diagonals = if (diagonalsVisible) base?.diagonals.orEmpty() else emptyList(),
                     objects = objectGraphics,
                     extraContours = doc.contours.map {
@@ -923,6 +976,10 @@ private fun CeilingSketchEditor(
                     onLabelTap = ::openDimensionEditor,
                     onNonVertexInteraction = { if (choosingDiagonal) cancelDiagonal() },
                     onBlankTap = { point, tolerance ->
+                        val curveHit = if (closed && base != null && display.size == points.size && place == Placement.None) {
+                            curvedEdges.minByOrNull { i -> formHitDistance(point, listOf(display[i], display[(i + 1) % display.size]), false) }
+                                ?.takeIf { i -> formHitDistance(point, listOf(display[i], display[(i + 1) % display.size]), false) <= tolerance }
+                        } else null
                         when {
                             choosingFormAnchor || choosingDiagonal || guided != null -> Unit
                             choosingPosition && placeFormOnPlan && input != null && edit != null -> {
@@ -933,17 +990,22 @@ private fun CeilingSketchEditor(
                                 canvasPick = point
                                 choosingPosition = false
                             }
+                            curveHit != null -> {
+                                closeCurrentEditor()
+                                closeMeasurements()
+                                selectSide(curveHit)
+                            }
                             inlinePanelOpen && (
                                 formHitDistance(point, display, closed, includeInterior = false) <= tolerance ||
                                 doc.contours.any { formHitDistance(point, it.vertices, it.closed) <= tolerance } ||
                                 doc.levels.any { formHitDistance(point, listOf(it.start, it.end), false) <= tolerance } ||
                                 visibleObjects.any { it.hitDistanceCm(point) <= tolerance }
                             ) -> Unit
-                            formPanelOpen -> closeForm(cancel = formProblem != null)
-                            objectPanelOpen -> closeObjectPanel()
-                            templatePanelOpen -> closeTemplate()
-                            cutOpen -> cutOpen = false
-                            activeMeasure != null || vertexEditor != null -> { closeMeasurements(); edge = null }
+                            shouldDismissEditorOnBlank(panelOpen, choosingFormAnchor || choosingDiagonal || guided != null || choosingPosition) -> {
+                                closeCurrentEditor()
+                                closeMeasurements()
+                                edge = null
+                            }
                             else -> tapBlank(point)
                         }
                     },
@@ -1025,8 +1087,20 @@ private fun CeilingSketchEditor(
                         } else false
                     },
                     onSideTap = { i ->
-                        if (choosingFormAnchor && input?.kind?.anchor == FormAnchor.Wall) {
-                            pendingFormAnchor = i
+                        if (choosingFormAnchor && (input?.kind?.anchor == FormAnchor.Wall || input?.kind in wallPositionedKinds)) {
+                            val other = if (input?.kind in wallPositionedKinds) {
+                                if (selectFormEnd) input?.index else input?.end
+                            } else null
+                            val sides = edit?.contour?.objectWalls().orEmpty()
+                            val chosen = sides.firstOrNull { it.index == i }
+                            val previous = sides.firstOrNull { it.index == other }
+                            if (chosen != null && previous != null && !wallsHaveUsableAngle(chosen, previous)) {
+                                pendingFormAnchor = null
+                                message = "Угол между стенами должен быть не менее 10°"
+                            } else {
+                                message = null
+                                pendingFormAnchor = i
+                            }
                         } else {
                             closeCurrentEditor()
                             selectSide(i, allowOpenMeasure = inlinePanelOpen)
@@ -1050,8 +1124,11 @@ private fun CeilingSketchEditor(
                     Button(
                         onClick = {
                             val index = pendingFormAnchor ?: return@Button
-                            val next = if (input.kind == FormKind.Level && selectFormEnd)
-                                input.copy(end = index) else input.withStartVertex(index)
+                            val next = when {
+                                input.kind in wallPositionedKinds -> edit!!.selectReferenceWall(input, index, selectFormEnd)
+                                input.kind == FormKind.Level && selectFormEnd -> input.copy(end = index)
+                                else -> input.withStartVertex(index)
+                            }
                             choosingFormAnchor = false
                             pendingFormAnchor = null
                             updateForm(next)
@@ -1134,8 +1211,37 @@ private fun CeilingSketchEditor(
             }
         }
 
+        fun chooseContourMaterial(side: Int, category: String) {
+            perimeterOffer = null
+            materialPicker = side to category
+        }
+        @Composable fun materialFields(side: Int) {
+            ContourMaterialFields(doc, side, { chooseContourMaterial(side, it) }, {
+                commitMaterial(doc.clearSideMaterial(side, it))
+            })
+        }
         val panelContent: @Composable (Modifier) -> Unit = { modifier ->
-            if (templatePanelOpen) {
+            val picker = materialPicker
+            val target = picker?.let { (side, _) -> materialTargets(doc, base, false).firstOrNull { it.sideStart == side } }
+            if (picker != null && target != null) {
+                SideProfilePicker(modifier, doc, catalog, target, picker.second,
+                    onConfirm = { updated ->
+                        val product = updated.sideMaterial(picker.first, picker.second)
+                        val offer = product != null && doc.shouldOfferPerimeterMaterial(picker.first, picker.second)
+                        commitMaterial(updated)
+                        materialPicker = null
+                        perimeterOffer = if (offer && product != null) picker.first to product else null
+                    },
+                    onClose = { materialPicker = null })
+            } else if (curveEditor != null) {
+                val side = requireNotNull(curveEditor)
+                Surface(modifier, color = PotolkiTheme.drawingPanels.panel) {
+                    Column(Modifier.fillMaxWidth().padding(12.dp)) {
+                        MeasurementHeader("Дуга", { curveEditor = null })
+                        materialFields(side)
+                    }
+                }
+            } else if (templatePanelOpen) {
                 DrawingTemplatePanel(
                     modifier = modifier,
                     close = ::closeTemplate,
@@ -1212,7 +1318,15 @@ private fun CeilingSketchEditor(
                         choosingFormAnchor = true
                     }, choosePosition = { choosingPosition = !choosingPosition }, choosingPosition = choosingPosition,
                     cancel = { closeForm(cancel = true) }, done = { closeForm() },
-                    onDelete = existingId?.let { id -> { deleteExistingForm(id) } })
+                    onDelete = existingId?.let { id -> { deleteExistingForm(id) } },
+                    materialFields = selectedFormSide?.takeIf { existingId == "contourLine" && formProblem == null && it in points.indices }?.let { side ->
+                        {
+                            materialTargets(doc, base, false).firstOrNull { it.sideStart == side }?.let {
+                                Text(it.title, style = MaterialTheme.typography.titleSmall)
+                            }
+                            materialFields(side)
+                        }
+                    })
             } else if (dialog == ToolDialog.ObjectType) {
                 ObjectTypePanel(modifier, ::closeObjectPanel) { kind ->
                     objectOrigin = history
@@ -1298,11 +1412,11 @@ private fun CeilingSketchEditor(
                 val item = activeMeasure
                 val i = item.index
                 fun savedValue(target: MeasureSelection): Double? = when (target.mode) {
-                    MeasureMode.Side -> base?.measuredSides?.get(target.index)
+                    MeasureMode.Side -> base?.takeIf { target.index !in it.unconfirmedSides }?.measuredSides?.get(target.index)
                     MeasureMode.Diagonal -> base?.diagonals?.firstOrNull {
                         minOf(it.from, it.to) == target.index && maxOf(it.from, it.to) == target.other
                     }?.lengthCm
-                    else -> base?.measuredAngles?.get(target.index)
+                    else -> base?.takeIf { target.index !in it.unconfirmedAngles }?.measuredAngles?.get(target.index)
                 }
                 val previewPoints = if (showInitial) points else display
                 val actual = when (item.mode) {
@@ -1326,6 +1440,9 @@ private fun CeilingSketchEditor(
                         } else null,
                         onDeleteVertex = vertexEditor?.let { index -> { deleteVertex(index) } },
                         onToggleDiagonal = diagonalVertex?.let { index -> { toggleDiagonalFromVertex(index) } },
+                        materialFields = item.index.takeIf { item.mode == MeasureMode.Side && base?.closed == true }?.let { side ->
+                            { materialFields(side) }
+                        },
                         vertexNames = constructionNames,
                         modifier = if (vertexEditor == null) modifier else modifier.onGloballyPositioned {
                             vertexEditorBounds = it.boundsInRoot()
@@ -1377,7 +1494,7 @@ private fun CeilingSketchEditor(
                                         Spacer(Modifier.width(20.dp))
                                         Column(Modifier.weight(1f, fill = false), horizontalAlignment = Alignment.CenterHorizontally) {
                                             Text(doc.title, style = MaterialTheme.typography.titleLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                            measurements.readyLabel?.let { label ->
+                                            measurements.readyLabel?.takeIf { formProblem == null }?.let { label ->
                                                 Text(label, style = MaterialTheme.typography.bodySmall, color = PotolkiTheme.app.onBrand)
                                             }
                                         }
@@ -1477,7 +1594,8 @@ private fun CeilingSketchEditor(
                         TextButton({ recovered = null; history = DrawingHistory(lastSaved); drafts.discard(doc.id) }) { Text("Отбросить черновик") }
                     }
                 }
-                if (place != Placement.Object && !formPanelOpen && status != null && (message != null || place == Placement.Note || conflict)) {
+                if (place != Placement.Object && !formPanelOpen && status != null &&
+                    (message != null || place == Placement.Note || conflict || closed && !measurements.confirmedReady)) {
                     Text(status, Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp))
                 }
                 if (place == Placement.Object) {
@@ -1492,6 +1610,24 @@ private fun CeilingSketchEditor(
                 if (!landscape && !panelOpen) BottomToolBar(bottomTools, { onTool(it) })
             }
         }
+    }
+
+    perimeterOffer?.let { (side, product) ->
+        val material = if (product.category == "profiles") "профиль" else "гарпун"
+        AlertDialog(
+            onDismissRequest = { perimeterOffer = null },
+            title = { Text("Назначить $material на весь периметр?") },
+            text = { Text(product.name) },
+            confirmButton = {
+                TextButton({
+                    commitMaterial(history.document.assignMaterialToPerimeter(side, product, catalog))
+                    perimeterOffer = null
+                }) { Text("На весь периметр") }
+            },
+            dismissButton = {
+                TextButton({ perimeterOffer = null }) { Text("Только на эту линию") }
+            },
+        )
     }
 
     if (moreOpen) {

@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <style name="Theme.PotolkiDraw.Starting" parent="Theme.PotolkiDraw.StartingBase">
+        <item name="android:windowSplashScreenBackground">@color/apriori_brand_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@android:color/transparent</item>
+    </style>
+</resources>

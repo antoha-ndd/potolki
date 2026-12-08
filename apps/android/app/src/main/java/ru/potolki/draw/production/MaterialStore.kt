@@ -13,20 +13,35 @@ internal data class CatalogItem(val id: String, val category: String, val name: 
 internal data class MaterialCatalog(val fabrics: List<Fabric> = emptyList(), val profiles: List<CeilingProfile> = emptyList(), val items: List<CatalogItem> = emptyList(), val details: Map<String, Map<String, String>> = emptyMap())
 
 internal class MaterialStore(context: Context) {
-    private val dao = AppDatabase.get(context).metaDao()
+    private val database = AppDatabase.get(context)
+    private val dao = database.metaDao()
 
     fun load(): MaterialCatalog = runBlocking(Dispatchers.IO) {
-        val json = dao.get(KEY)?.let(::JSONObject) ?: return@runBlocking MaterialCatalog()
-        catalogFromJson(json)
+        database.runInTransaction<MaterialCatalog> {
+            val json = dao.get(KEY)?.let(::JSONObject) ?: JSONObject()
+            val catalog = catalogFromJson(json)
+            val seeded = if (json.optBoolean(STARTER_PRODUCTS_ADDED)) catalog else catalog.withStarterProducts()
+            if (json.optBoolean(DEMO_EXCHANGE_MARKED)) seeded
+            else seeded.withDemoExchangeMarks().also(::writeCatalog)
+        }
     }
 
-    fun save(catalog: MaterialCatalog) = runBlocking(Dispatchers.IO) {
-        val payload = catalogToJson(catalog)
+    fun save(catalog: MaterialCatalog): MaterialCatalog = runBlocking(Dispatchers.IO) {
+        database.runInTransaction<MaterialCatalog> {
+            val previous = dao.get(KEY)?.let { catalogFromJson(JSONObject(it)) } ?: MaterialCatalog()
+            catalog.preservingExchangeValuesFrom(previous).also(::writeCatalog)
+        }
+    }
+
+    private fun writeCatalog(catalog: MaterialCatalog) {
+        val payload = catalogToJson(catalog).put(STARTER_PRODUCTS_ADDED, true).put(DEMO_EXCHANGE_MARKED, true)
         dao.put(MetaEntity(KEY, payload.toString()))
     }
 
     companion object {
         internal const val KEY = "materials_catalog_v1"
+        private const val STARTER_PRODUCTS_ADDED = "starter_products_v1_added"
+        private const val DEMO_EXCHANGE_MARKED = "demo_exchange_v1_marked"
     }
 }
 

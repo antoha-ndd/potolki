@@ -92,7 +92,7 @@ internal fun CuttingPanel(
                 ) {
                     if (item != null) {
                         key(item.id) {
-                            InstallationObjectFields(item, origin, catalog.profiles) {
+                            InstallationObjectFields(item, origin) {
                                 focus.clearFocus()
                                 onObjectUpdate(it)
                                 selectedObject = null
@@ -291,13 +291,13 @@ private fun coordinates(item: DrawingObject, origin: Vec2): String =
     "X ${fmt(item.position.x - origin.x)} см, Y ${fmt(item.position.y - origin.y)} см"
 
 @Composable
-private fun InstallationObjectFields(item: DrawingObject, origin: Vec2?, profiles: List<CeilingProfile>, onApply: (DrawingObject) -> Unit) {
+private fun InstallationObjectFields(item: DrawingObject, origin: Vec2?, onApply: (DrawingObject) -> Unit) {
     var drop by remember { mutableStateOf(item.installationNumber(MountDrop).fieldValue()) }
     var clearance by remember { mutableStateOf(item.installationNumber(OpeningClearance).fieldValue()) }
     var depth by remember { mutableStateOf(item.installationNumber(NicheRequiredDepth).fieldValue()) }
     var actualDepth by remember { mutableStateOf(item.depthCm.fieldValue()) }
     var backing by remember { mutableStateOf(item.attributes[BackingConfirmed] == "true") }
-    var profile by remember { mutableStateOf(item.installationProfile()) }
+    val profile = item.installationProfile()
     var gap by remember { mutableStateOf(item.installationNumber(GapAtNode).fieldValue()) }
     val opening = item.kind.isWallOpening
     val cornice = item.kind == DrawingObjectKind.CORNICE
@@ -309,7 +309,6 @@ private fun InstallationObjectFields(item: DrawingObject, origin: Vec2?, profile
         ProductionField("Требуемая глубина ниши, см", depth, { depth = it })
     }
     if (item.kind.acceptsProfile) {
-        CataloguePicker(profile?.name, "Профиль узла", profiles.sortedBy { it.name }, { it.name }) { profile = it }
         if (profile != null) ProductionField("Зазор профиля узла, см", gap, { gap = it })
     }
     if (item.kind.requiresBacking) Row(verticalAlignment = Alignment.CenterVertically) {

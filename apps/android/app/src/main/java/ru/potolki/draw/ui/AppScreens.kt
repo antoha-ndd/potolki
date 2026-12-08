@@ -166,8 +166,8 @@ internal fun PotolkiApp(themeMode: ThemeMode, onThemeChange: (ThemeMode) -> Unit
         }
     }
     fun saveCatalog(next: MaterialCatalog): Boolean {
-        if (catalogUnavailable || runCatching { materialStore.save(next) }.isFailure) return false
-        catalog = next
+        if (catalogUnavailable) return false
+        catalog = runCatching { materialStore.save(next) }.getOrElse { return false }
         return true
     }
     fun navigateToCeiling(orderId: String, destination: CeilingDestination, edited: DrawingDocument?): Boolean {
@@ -414,7 +414,7 @@ private fun AppDrawer(current: Route, expanded: Boolean, onToggle: () -> Unit, o
             DrawerEntry("Фото", R.drawable.ic_photo_camera, section == Route.Photos, expanded) { onNavigate(Route.Photos) }
             DrawerEntry("Клиенты", R.drawable.ic_person, current is Route.Clients, expanded) { onNavigate(Route.Clients) }
             DrawerEntry("Материалы", R.drawable.ic_tag, current is Route.Materials, expanded) { onNavigate(Route.Materials) }
-            DrawerEntry("Резервные копии", R.drawable.ic_restore, current is Route.Backups, expanded) { onNavigate(Route.Backups) }
+            DrawerEntry("Резервные копии", R.drawable.ic_backup, current is Route.Backups, expanded) { onNavigate(Route.Backups) }
             DrawerEntry("Обмен данными", R.drawable.ic_sync, current is Route.Exchange, expanded) { onNavigate(Route.Exchange) }
             DrawerEntry("Настройки", R.drawable.ic_settings, current is Route.Settings, expanded) { onNavigate(Route.Settings) }
         }
@@ -649,7 +649,7 @@ private fun OrdersScreen(
     }
 
     val measurements = remember(project.orders) {
-        project.orders.associate { order -> order.id to OrderMeasurements(order.ceilings) }
+        project.orders.associate { order -> order.id to OrderMeasurements(order.ceilings, requireConfirmed = true) }
     }
     val visible = remember(project.orders, query, project.clients) {
         if (query.sort == OrderSort.AreaDesc) {
@@ -1138,7 +1138,7 @@ private fun OrderScreen(
     var tab by rememberSaveable(order.id, initialTab) { mutableStateOf(initialTab) }
     var choosingAddress by remember(order.id) { mutableStateOf(false) }
     var editingClient by remember(order.id) { mutableStateOf<Client?>(null) }
-    val measurements = remember(order.ceilings) { OrderMeasurements(order.ceilings) }
+    val measurements = remember(order.ceilings) { OrderMeasurements(order.ceilings, requireConfirmed = true) }
 
     editingClient?.let { draft ->
         BackHandler { editingClient = null }
@@ -1243,11 +1243,11 @@ private fun CeilingsPanel(
                                 "Замер готов · $area · ${fmt(measured.perimeterCm / 100.0)} м"
                             } ?: measured.statusLabel
                             Text(details, style = MaterialTheme.typography.bodySmall, color = if (measured.conflict) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
-                            if (measured.ready) {
+                            if (measured.confirmedReady) {
                                 OrderSecondaryText("$corners ${pluralForm(corners, "угол", "угла", "углов")} · ${ceiling.objects.size} ${pluralForm(ceiling.objects.size, "объект", "объекта", "объектов")}")
                             }
                             Text(
-                                if (measured.ready) "Открыть чертёж" else if (ceiling.base == null) "Начать замер" else "Продолжить замер",
+                                if (measured.confirmedReady) "Открыть чертёж" else if (ceiling.base == null) "Начать замер" else "Продолжить замер",
                                 color = MaterialTheme.colorScheme.primary,
                                 style = MaterialTheme.typography.labelLarge,
                             )

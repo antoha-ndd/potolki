@@ -356,6 +356,9 @@ internal object DrawingLibraryJson {
         .put("isCutout", isCutout)
         .put("preliminaryCompensation", hasPreliminaryCompensation)
         .put("curvedEdges", JSONArray(curvedEdges.sorted()))
+        .put("positioningWalls", JSONArray(positioningWalls))
+        .put("unconfirmedSides", JSONArray(unconfirmedSides.sorted()))
+        .put("unconfirmedAngles", JSONArray(unconfirmedAngles.sorted()))
         .put("sides", measuredSides.toJson())
         .put("diagonals", diagonals.toJsonArray { diagonal ->
             JSONObject().put("from", diagonal.from).put("to", diagonal.to).put("length", diagonal.lengthCm)
@@ -376,6 +379,15 @@ internal object DrawingLibraryJson {
         isCutout = optBoolean("isCutout"),
         hasPreliminaryCompensation = optBoolean("preliminaryCompensation"),
         curvedEdges = optJSONArray("curvedEdges")?.let { values ->
+            (0 until values.length()).mapNotNull { i -> values.optInt(i, -1).takeIf { it >= 0 } }.toSet()
+        }.orEmpty(),
+        positioningWalls = optJSONArray("positioningWalls")?.let { values ->
+            (0 until values.length()).mapNotNull { i -> values.optInt(i, -1).takeIf { it >= 0 } }
+        }.orEmpty(),
+        unconfirmedSides = optJSONArray("unconfirmedSides")?.let { values ->
+            (0 until values.length()).mapNotNull { i -> values.optInt(i, -1).takeIf { it >= 0 } }.toSet()
+        }.orEmpty(),
+        unconfirmedAngles = optJSONArray("unconfirmedAngles")?.let { values ->
             (0 until values.length()).mapNotNull { i -> values.optInt(i, -1).takeIf { it >= 0 } }.toSet()
         }.orEmpty(),
     )

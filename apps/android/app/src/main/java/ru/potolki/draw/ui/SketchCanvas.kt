@@ -122,6 +122,9 @@ internal fun SketchCanvas(
     curvedEdges: Set<Int> = emptySet(),
     vertexNames: Map<Int, String> = vertices.indices.associateWith(::vertexName),
     curveDimensions: List<CurveDimension> = emptyList(),
+    profileSides: Set<Int> = emptySet(),
+    harpoonSides: Set<Int> = emptySet(),
+    formWallDimensions: List<FormWallDimension> = emptyList(),
     labelBottomInsetPx: Float = 0f,
     labelObstacles: List<Rect> = emptyList(),
     measuredAngles: Map<Int, Double> = emptyMap(),
@@ -132,6 +135,10 @@ internal fun SketchCanvas(
     val colors = PotolkiTheme.canvas
     val missingMeasurementColor = MaterialTheme.colorScheme.error
     val context = LocalContext.current
+    val dimensionOffset = remember(context) {
+        context.getSharedPreferences(DIMENSION_OFFSET_PREFS, android.content.Context.MODE_PRIVATE)
+            .getInt(DIMENSION_OFFSET_KEY, DEFAULT_DIMENSION_OFFSET).coerceIn(28, 160).toFloat()
+    }
     val regular = remember(context) { ResourcesCompat.getFont(context, R.font.inter_regular) ?: Typeface.DEFAULT }
     val semibold = remember(context) { ResourcesCompat.getFont(context, R.font.inter_semibold) ?: Typeface.DEFAULT_BOLD }
     // Keep the camera anchored while vertices are appended or moved under the pointer.
@@ -321,6 +328,12 @@ internal fun SketchCanvas(
         val labels = mutableListOf<DrawingLabel>()
         val obstacles = labelObstacles.toMutableList()
         val lines = mutableListOf<LabelLine>()
+        val formBounds = extraContours.mapNotNull { contour ->
+            val hit = contour.dimensionTarget as? SketchHit.Form ?: return@mapNotNull null
+            val points = contour.vertices.map(projection::toScreen)
+            if (points.isEmpty()) return@mapNotNull null
+            hit.id to Rect(points.minOf { it.x }, points.minOf { it.y }, points.maxOf { it.x }, points.maxOf { it.y })
+        }.toMap()
         labelHits.clear()
         fun addLines(points: List<Offset>, loop: Boolean) {
             val count = if (loop && points.size >= 3) points.size else (points.size - 1).coerceAtLeast(0)
@@ -364,7 +377,7 @@ internal fun SketchCanvas(
                     val b = contourScreen[next]
                     if ((b - a).getDistance() <= 1f) continue
                     drawDimension(a, b, (b - a).normal() * direction, contour.vertices[i].dist(contour.vertices[next]),
-                        true, false, colors, missingMeasurementColor, labels, target)
+                        true, false, colors, missingMeasurementColor, labels, target, dimensionOffset)
                 }
             }
         }
@@ -389,7 +402,7 @@ internal fun SketchCanvas(
             lines += LabelLine(a, b)
             if (showDimensions) {
                 drawDimension(a, b, (b - a).normal(), length ?: world[from].dist(world[to]),
-                    length != null, selected, colors, missingMeasurementColor, labels, SketchHit.Diagonal(from, to))
+                    length != null, selected, colors, missingMeasurementColor, labels, SketchHit.Diagonal(from, to), dimensionOffset)
             }
         }
         fun Diagonal.matches(pair: Pair<Int, Int>) =
@@ -416,7 +429,8 @@ internal fun SketchCanvas(
                 val measured = sides.getOrNull(index)
                 val length = measured ?: world[index].dist(world[next])
                 val outward = (b - a).normal() * if (winding >= 0 || !isClosed) -1f else 1f
-                drawDimension(a, b, outward, length, measured != null, selected, colors, missingMeasurementColor, labels, SketchHit.Side(index))
+                drawDimension(a, b, outward, length, measured != null, selected, colors, missingMeasurementColor, labels, SketchHit.Side(index), dimensionOffset,
+                    hasProfile = index in profileSides, hasHarpoon = index in harpoonSides)
             }
         }
 
@@ -425,9 +439,24 @@ internal fun SketchCanvas(
             val direction = Offset(dimension.outward.x.toFloat(), -dimension.outward.y.toFloat())
             val length = "L ${fmt(dimension.lengthCm)} см"
             val caption = dimension.radiusCm?.let { "R ${fmt(it)} · $length" } ?: length
-            labels += DrawingLabel(caption, dimensionLabelCandidates(anchor, direction, density), colors.ink,
+            labels += DrawingLabel(caption, dimensionLabelCandidates(anchor, direction, density, dimensionOffset), colors.ink,
                 13, LabelPriority.Dimension, leaderAnchor = anchor,
-                hit = dimension.hit, outline = colors.dimensionLine.copy(alpha = 0.48f))
+                hit = dimension.hit, outline = colors.dimensionLine.copy(alpha = 0.48f),
+                hasProfile = dimension.edgeStart in profileSides, hasHarpoon = dimension.edgeStart in harpoonSides,
+                sourceLines = dimension.visiblePoints.map(projection::toScreen).zipWithNext { a, b -> LabelLine(a, b) },
+                sourceBounds = (dimension.hit as? SketchHit.Form)?.let { formBounds[it.id] })
+        }
+
+        if (showDimensions) formWallDimensions.forEach { dimension ->
+            val start = projection.toScreen(dimension.start)
+            val end = projection.toScreen(dimension.end)
+            lines += LabelLine(start, end)
+            drawLine(colors.dimensionLine, start, end, strokeWidth = density,
+                pathEffect = PathEffect.dashPathEffect(floatArrayOf(5f * density, 4f * density)))
+            drawDimension(start, end, (end - start).normal(), dimension.start.dist(dimension.end),
+                measured = true, selected = false, colors, missingMeasurementColor, labels,
+                SketchHit.Form("contour:${dimension.formId}"), dimensionOffset,
+                formBounds["contour:${dimension.formId}"])
         }
 
         if (showAngles || measuredAngles.isNotEmpty()) {
@@ -650,16 +679,21 @@ private fun DrawScope.drawDimension(
     missingMeasurementColor: Color,
     labels: MutableList<DrawingLabel>,
     hit: SketchHit,
+    preferredOffset: Float,
+    sourceBounds: Rect? = null,
+    hasProfile: Boolean = false,
+    hasHarpoon: Boolean = false,
 ) {
     val color = if (!selected && hit is SketchHit.Diagonal) colors.diagonal else colors.ink
     val middleOnWall = (a + b) / 2f
-    val candidates = dimensionLabelCandidates(middleOnWall, outward, density)
+    val candidates = dimensionLabelCandidates(middleOnWall, outward, density, preferredOffset)
     labels += DrawingLabel("${fmt(length)} см", candidates, color, if (selected) 15 else 13,
         if (selected) LabelPriority.Active else LabelPriority.Dimension, bold = selected, leaderAnchor = middleOnWall,
         hit = hit,
         background = if (measured) null else missingMeasurementColor.copy(alpha = 0.10f).compositeOver(colors.paper),
         outline = if (!measured) missingMeasurementColor.copy(alpha = 0.48f)
-            else (if (selected) colors.focus else colors.dimensionLine).copy(alpha = 0.48f))
+            else (if (selected) colors.focus else colors.dimensionLine).copy(alpha = 0.48f),
+        sourceLines = listOf(LabelLine(a, b)), sourceBounds = sourceBounds, hasProfile = hasProfile, hasHarpoon = hasHarpoon)
 }
 
 private data class SketchAngle(val start: Float, val sweep: Float, val radiusLimit: Float)
@@ -713,7 +747,7 @@ private fun DrawScope.drawAngle(
     labels += DrawingLabel("$angleText°", candidates, colors.ink, if (selected) 15 else 12,
         if (selected) LabelPriority.Active else LabelPriority.Angle, bold = selected,
         leaderAnchor = point.takeIf { hasMeasured }, hit = SketchHit.Vertex(index),
-        outline = color.copy(alpha = 0.48f))
+        outline = color.copy(alpha = 0.48f), sourceLines = listOf(LabelLine(point, point)))
 }
 
 private fun signedArea(points: List<Offset>): Double {
@@ -788,7 +822,9 @@ private fun DrawScope.drawSketchObject(
         val offset = Offset(0f, (if (item.style == SketchCanvasObjectStyle.Vent) radius * 1.42f else radius) + 15f * density)
         val alternatives = listOf(point + offset, point - offset, point + offset * 1.7f, point - offset * 1.7f)
         val candidates = if (item.style == SketchCanvasObjectStyle.Note) listOf(point) + alternatives else alternatives
-        labels += DrawingLabel(caption.replace('\n', ' '), candidates, colors.objectInk, 12, LabelPriority.Object, hit = item.hit)
+        val extent = if (item.style == SketchCanvasObjectStyle.Vent) radius * 1.42f else radius
+        labels += DrawingLabel(caption.replace('\n', ' '), candidates, colors.objectInk, 12, LabelPriority.Object,
+            hit = item.hit, sourceBounds = drawingLabelBounds(point, Size(extent * 2f, extent * 2f)))
     }
 }
 
@@ -805,12 +841,16 @@ private data class DrawingLabel(
     val hit: SketchHit? = null,
     val background: Color? = null,
     val outline: Color? = null,
+    val sourceLines: List<LabelLine> = emptyList(),
+    val sourceBounds: Rect? = null,
+    val hasProfile: Boolean = false,
+    val hasHarpoon: Boolean = false,
 )
 
 private fun DrawScope.drawSketchLabels(
     labels: List<DrawingLabel>,
     obstacles: MutableList<Rect>,
-    lines: List<LabelLine>,
+    lines: MutableList<LabelLine>,
     hitTargets: MutableList<LabelHit>,
     paint: Paint,
     paper: Color,
@@ -821,6 +861,7 @@ private fun DrawScope.drawSketchLabels(
     val inset = 2f * density
     val viewport = Rect(inset, inset, size.width - inset, size.height - inset - bottomInsetPx)
     for (label in labels.sortedBy { it.priority }) {
+        if (!dimensionSourceVisible(viewport, label.sourceLines, label.sourceBounds)) continue
         paint.color = label.color.toArgb()
         paint.textSize = label.sizeSp.sp.toPx()
         paint.typeface = if (label.bold) semibold else regular
@@ -831,14 +872,19 @@ private fun DrawScope.drawSketchLabels(
             Size(maxOf(textWidth + 16f * density, height), height)
         }
             else Size(textWidth + 8f * density, textHeight + 2f * density)
-        val position = findDrawingLabelPosition(badge, viewport, label.candidates, obstacles, lines, label.leaderAnchor) ?: continue
+        val iconWidth = (if (label.hasProfile) 18f else 0f) * density + (if (label.hasHarpoon) 18f else 0f) * density
+        val total = Size(badge.width + iconWidth, badge.height)
+        val group = findDrawingLabelPosition(total, viewport, label.candidates.map { it + Offset(iconWidth / 2f, 0f) }, obstacles, lines, label.leaderAnchor, 2f * density) ?: continue
+        val position = group - Offset(iconWidth / 2f, 0f)
         val bounds = drawingLabelBounds(position, badge)
-        obstacles += bounds.inflate(2f * density)
+        obstacles += drawingLabelBounds(group, total).inflate(2f * density)
         val anchor = label.leaderAnchor
         if (anchor != null) {
             val faint = label.outline ?: label.color.copy(alpha = 0.32f)
             val corners = CornerRadius(badge.height / 2f)
-            drawLine(faint, anchor, roundedLabelEdgeTowards(position, badge, anchor), strokeWidth = density)
+            val leaderEnd = roundedLabelEdgeTowards(position, badge, anchor)
+            drawLine(faint, anchor, leaderEnd, strokeWidth = density)
+            lines += LabelLine(anchor, leaderEnd)
             drawRoundRect(label.background ?: paper, topLeft = bounds.topLeft, size = badge, cornerRadius = corners)
             drawRoundRect(faint, topLeft = bounds.topLeft, size = badge, cornerRadius = corners, style = Stroke(width = density))
         } else {
@@ -849,9 +895,25 @@ private fun DrawScope.drawSketchLabels(
                 cornerRadius = CornerRadius(4f * density)
             )
         }
-        label.hit?.let { hitTargets += LabelHit(bounds.inflate(4f * density), it) }
+        label.hit?.let { hitTargets += LabelHit(drawingLabelBounds(group, total).inflate(4f * density), it) }
         val baseline = position.y - (paint.ascent() + paint.descent()) / 2f
         drawContext.canvas.nativeCanvas.drawText(label.text, position.x, baseline, paint)
+        var left = bounds.right + 4f * density
+        val top = position.y - 6f * density
+        val stroke = 1.5f * density
+        if (label.hasProfile) {
+            drawLine(label.color, Offset(left, top), Offset(left, top + 12f * density), stroke)
+            drawLine(label.color, Offset(left, top + 12f * density), Offset(left + 10f * density, top + 12f * density), stroke)
+            drawLine(label.color, Offset(left + 3f * density, top + 4f * density), Offset(left + 10f * density, top + 4f * density), stroke)
+            drawLine(label.color, Offset(left + 3f * density, top + 4f * density), Offset(left + 3f * density, top + 9f * density), stroke)
+            left += 18f * density
+        }
+        if (label.hasHarpoon) {
+            drawLine(label.color, Offset(left, top + 2f * density), Offset(left + 7f * density, top + 2f * density), stroke)
+            drawLine(label.color, Offset(left + 7f * density, top + 2f * density), Offset(left + 7f * density, top + 10f * density), stroke)
+            drawLine(label.color, Offset(left + 7f * density, top + 10f * density), Offset(left + 3f * density, top + 10f * density), stroke)
+            drawLine(label.color, Offset(left + 3f * density, top + 10f * density), Offset(left + 3f * density, top + 6f * density), stroke)
+        }
     }
 }
 

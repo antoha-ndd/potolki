@@ -46,6 +46,10 @@ internal fun AddressSettingsScreen(
 ) {
     val context = LocalContext.current
     val prefs = remember { context.getSharedPreferences(PREFS, Context.MODE_PRIVATE) }
+    val drawingPrefs = remember { context.getSharedPreferences(DIMENSION_OFFSET_PREFS, Context.MODE_PRIVATE) }
+    var dimensionOffset by remember {
+        mutableFloatStateOf(drawingPrefs.getInt(DIMENSION_OFFSET_KEY, DEFAULT_DIMENSION_OFFSET).coerceIn(28, 160).toFloat())
+    }
     var token by remember { mutableStateOf(prefs.getString(TOKEN, "").orEmpty()) }
     var saved by remember { mutableStateOf(false) }
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
@@ -95,6 +99,19 @@ internal fun AddressSettingsScreen(
                         }
                     }
                 }
+                HorizontalDivider()
+                Text("Отступ размеров от стен", style = MaterialTheme.typography.titleLarge)
+                Text("Больше отступ — подписи размеров дальше от контура.", style = MaterialTheme.typography.bodyMedium)
+                Text(dimensionOffset.toInt().toString() + " dp", style = MaterialTheme.typography.bodyMedium)
+                Slider(
+                    value = dimensionOffset,
+                    onValueChange = { dimensionOffset = it },
+                    onValueChangeFinished = {
+                        drawingPrefs.edit().putInt(DIMENSION_OFFSET_KEY, dimensionOffset.toInt()).apply()
+                    },
+                    valueRange = 28f..160f,
+                    modifier = Modifier.widthIn(max = 420.dp).fillMaxWidth(),
+                )
             }
         }
     }

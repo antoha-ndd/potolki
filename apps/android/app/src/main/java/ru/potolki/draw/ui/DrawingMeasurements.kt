@@ -23,12 +23,32 @@ internal data class DrawingMeasurements(
             (contour?.fixedGeometry == true || solved.remainingDegreesOfFreedom == 0) &&
             !conflict && cutoutsValid
 
-    val readyLabel: String? get() = if (ready) "Чертёж готов" else null
+    val unconfirmedSideIndices: List<Int>
+        get() = contour?.let { base ->
+            base.vertices.indices.filter { it !in base.curvedEdges && (it !in base.measuredSides || it in base.unconfirmedSides) }
+        }.orEmpty()
+
+    private val confirmedSolution: SketchResult? by lazy {
+        contour?.takeIf { it.closed && it.vertices.size >= 3 }?.let { base ->
+            SketchGeometry.solve(base.vertices, base.measuredSides.filterKeys { it !in base.unconfirmedSides },
+                base.diagonals + curveShapeConstraints(base),
+                base.measuredAngles.filterKeys { base.isCorner(it) && it !in base.unconfirmedAngles })
+        }
+    }
+
+    val confirmedReady: Boolean
+        get() = solved != null && solved.problem == null && !solved.selfIntersecting &&
+            !conflict && cutoutsValid && unconfirmedSideIndices.isEmpty() && confirmedSolution?.let {
+            it.problem == null && !it.selfIntersecting && it.remainingDegreesOfFreedom == 0 &&
+                it.maxResidualCm <= SketchGeometry.TOLERANCE_CM && it.maxResidualDeg <= SketchGeometry.TOLERANCE_DEG
+        } == true
+
+    val readyLabel: String? get() = if (confirmedReady) "Чертёж готов" else null
 
     val suggestion: MeasureSelection?
         get() {
             val base = contour ?: return null
-            if (ready || solved == null || solved.problem != null || solved.selfIntersecting ||
+            if (confirmedReady || solved == null || solved.problem != null || solved.selfIntersecting ||
                 conflict || !cutoutsValid || base.curvedEdges.isNotEmpty()
             ) return null
             return missingMeasurements(base, MeasureMode.Side).firstOrNull()
@@ -37,10 +57,10 @@ internal data class DrawingMeasurements(
         }
 
     val areaLabel: String?
-        get() = if (ready) areaCm2?.let { "${fmt(it / 10_000.0)} м²" } else null
+        get() = if (confirmedReady) areaCm2?.let { "${fmt(it / 10_000.0)} м²" } else null
 
     val perimeterLabel: String?
-        get() = if (ready) "${fmt(perimeterCm / 100.0)} м" else null
+        get() = if (confirmedReady) "${fmt(perimeterCm / 100.0)} м" else null
 
     val statusLabel: String
         get() = when {
@@ -48,13 +68,19 @@ internal data class DrawingMeasurements(
             solved == null -> "Черновик"
             solved.problem != null || solved.selfIntersecting -> "Проверьте контур"
             !cutoutsValid -> "Проверьте вырезы"
+            unconfirmedSideIndices.isNotEmpty() -> contour?.let { base ->
+                val side = MeasureSelection(MeasureMode.Side, unconfirmedSideIndices.first())
+                "Укажите размер стороны ${side.targetLabel(base.vertices.size, base.constructionVertexNames)}"
+            } ?: "Укажите размеры сторон"
+            confirmedSolution?.remainingDegreesOfFreedom?.let { it > 0 } == true -> "Добавьте диагональ или угол"
             else -> "Не хватает промеров"
         }
 }
 
 internal fun drawingMeasurements(base: DrawingContour?, contours: List<DrawingContour>): DrawingMeasurements {
     val solved = base?.takeIf { it.closed && it.vertices.size >= 3 }?.let {
-        SketchGeometry.solve(it.vertices, it.measuredSides, it.diagonals, it.measuredAngles.filterKeys(it::isCorner))
+        SketchGeometry.solve(it.vertices, it.measuredSides.filterKeys { index -> index !in it.unconfirmedSides },
+            it.diagonals, it.measuredAngles.filterKeys { index -> it.isCorner(index) && index !in it.unconfirmedAngles })
     }
     val contour = if (base != null && solved != null) base.copy(vertices = solved.vertices) else base
     val holes = contours.filter { it.isCutout }
@@ -70,7 +96,7 @@ internal fun drawingMeasurements(base: DrawingContour?, contours: List<DrawingCo
     )
 }
 
-internal class OrderMeasurements(ceilings: List<DrawingDocument>) {
+internal class OrderMeasurements(ceilings: List<DrawingDocument>, private val requireConfirmed: Boolean = false) {
     private val byCeiling = ceilings.associate { ceiling ->
         ceiling.id to lazy(LazyThreadSafetyMode.NONE) { drawingMeasurements(ceiling.base, ceiling.contours) }
     }
@@ -78,7 +104,9 @@ internal class OrderMeasurements(ceilings: List<DrawingDocument>) {
     operator fun get(ceiling: DrawingDocument): DrawingMeasurements = byCeiling.getValue(ceiling.id).value
 
     private val readyAreas by lazy(LazyThreadSafetyMode.NONE) {
-        ceilings.mapNotNull { ceiling -> this[ceiling].takeIf { it.ready }?.areaCm2 }
+        ceilings.mapNotNull { ceiling ->
+            this[ceiling].takeIf { if (requireConfirmed) it.confirmedReady else it.ready }?.areaCm2
+        }
     }
 
     val areaM2: Double?
@@ -104,13 +132,13 @@ internal fun nextUnmeasured(contour: DrawingContour, current: MeasureSelection):
 
 private fun missingMeasurements(contour: DrawingContour, mode: MeasureMode): List<MeasureSelection> =
     when (mode) {
-        MeasureMode.Side -> contour.vertices.indices.filterNot { it in contour.measuredSides }
+        MeasureMode.Side -> contour.vertices.indices.filter { it !in contour.curvedEdges && (it !in contour.measuredSides || it in contour.unconfirmedSides) }
             .map { MeasureSelection(mode, it) }
         MeasureMode.Diagonal -> {
             val measured = contour.diagonals.map { minOf(it.from, it.to) to maxOf(it.from, it.to) }.toSet()
             diagonalPairs(contour.vertices.size).filterNot { it in measured }
                 .map { (from, to) -> MeasureSelection(mode, from, to) }
         }
-        MeasureMode.Angle, MeasureMode.Steps -> contour.vertices.indices.filter { contour.isCorner(it) && it !in contour.measuredAngles }
+        MeasureMode.Angle, MeasureMode.Steps -> contour.vertices.indices.filter { contour.isCorner(it) && (it !in contour.measuredAngles || it in contour.unconfirmedAngles) }
             .map { MeasureSelection(mode, it) }
     }

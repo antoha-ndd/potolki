@@ -15,6 +15,7 @@ import androidx.compose.ui.unit.dp
 import ru.potolki.draw.R
 import ru.potolki.draw.document.EURO_KRAAB_MAX_SIDE_CM
 import ru.potolki.draw.geometry.fmt
+import ru.potolki.draw.geometry.objectWalls
 import ru.potolki.draw.ui.theme.PotolkiTheme
 
 private val formGroups = listOf(
@@ -72,6 +73,7 @@ internal fun DrawingFormPanel(
     change: (FormInput) -> Unit, chooseAnchor: (Boolean) -> Unit,
     choosePosition: () -> Unit, choosingPosition: Boolean,
     cancel: () -> Unit, done: () -> Unit, onDelete: (() -> Unit)? = null,
+    materialFields: (@Composable () -> Unit)? = null,
 ) {
     val kind = input.kind
     val editingExisting = onDelete != null
@@ -93,6 +95,9 @@ internal fun DrawingFormPanel(
                         Text(kind.title, Modifier.weight(1f).semantics { heading() }, style = MaterialTheme.typography.titleLarge)
                         TextButton(cancel) { Text("Отмена") }
                     }
+                }
+                if (notice == "Угол между стенами должен быть не менее 10°") {
+                    Text(notice, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
                 }
                 if (kind.anchor == FormAnchor.Wall || kind.anchor == FormAnchor.Corner) {
                     val wall = kind.anchor == FormAnchor.Wall
@@ -127,7 +132,22 @@ internal fun DrawingFormPanel(
                         signed = kind in listOf(FormKind.Arc, FormKind.Shift, FormKind.Kraab))
                 }
                 kind.secondLabel?.let { label -> EditorNumberField(label, input.second, { change(input.copy(second = it)) }) }
-                if (kind.anchor == FormAnchor.Centre || (kind.anchor == FormAnchor.Source && input.sourceId != null)) {
+                if (kind in wallPositionedKinds) {
+                    val sides = edit.contour.objectWalls()
+                    val firstWall = sides.firstOrNull { it.index == input.index }
+                    val secondWall = sides.firstOrNull { it.index == input.end }
+                    OutlinedButton({ chooseAnchor(false) }, Modifier.fillMaxWidth()) {
+                        Text(firstWall?.let { "Стена ${it.label}" } ?: "Выбрать первую стену")
+                    }
+                    EditorNumberField("Расстояние до первой стены, см", input.wallDistance1,
+                        { change(input.copy(wallDistance1 = it)) })
+                    OutlinedButton({ chooseAnchor(true) }, Modifier.fillMaxWidth()) {
+                        Text(secondWall?.let { "Стена ${it.label}" } ?: "Выбрать вторую стену")
+                    }
+                    EditorNumberField("Расстояние до второй стены, см", input.wallDistance2,
+                        { change(input.copy(wallDistance2 = it)) })
+                }
+                if ((kind.anchor == FormAnchor.Centre && kind !in wallPositionedKinds) || (kind.anchor == FormAnchor.Source && input.sourceId != null)) {
                     Text(if (kind.anchor == FormAnchor.Centre) "Центр на чертеже" else "Положение вершины A относительно A текущего потолка",
                         style = MaterialTheme.typography.titleSmall)
                     OutlinedButton(choosePosition) {
@@ -147,8 +167,11 @@ internal fun DrawingFormPanel(
                     style = MaterialTheme.typography.bodySmall)
                 if (kind == FormKind.AntiLens) Text("Предварительная геометрия. Для раскроя требуется сверка с эталоном.",
                     style = MaterialTheme.typography.bodySmall)
-                notice?.let { Text(it, style = MaterialTheme.typography.bodySmall) }
+                notice?.takeUnless { it == "Угол между стенами должен быть не менее 10°" }?.let {
+                    Text(it, style = MaterialTheme.typography.bodySmall)
+                }
                 problem?.let { Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall) }
+                materialFields?.invoke()
                 Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
                     if (onDelete != null) TextButton(onDelete) {
                         Text("Удалить форму", color = MaterialTheme.colorScheme.error)

@@ -24,8 +24,8 @@ internal fun existingContourEditor(history: DrawingHistory, base: DrawingContour
     val top = contour.vertices.maxOf { it.y }
     val working = history.document.copy(contours = history.document.contours.filterNot { it.id == contour.id })
     val edit = FormEditing(history, base, ready, sources, working, contour.id)
-    val input = edit.initial(kind).copy(first = (right - left).fieldText(), second = (top - bottom).fieldText(),
-        x = ((left + right) / 2).fieldText(), y = ((bottom + top) / 2).fieldText())
+    val input = edit.withReferenceWalls(edit.initial(kind).copy(first = (right - left).fieldText(), second = (top - bottom).fieldText(),
+        x = ((left + right) / 2).fieldText(), y = ((bottom + top) / 2).fieldText()), contour.positioningWalls)
     return edit to input
 }
 

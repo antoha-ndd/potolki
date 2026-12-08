@@ -14,6 +14,8 @@ internal data class CurveDimension(
     val radiusCm: Double?,
     val lengthCm: Double,
     val hit: SketchHit? = null,
+    val visiblePoints: List<Vec2> = emptyList(),
+    val edgeStart: Int? = null,
 )
 
 internal fun curveDimensions(
@@ -35,7 +37,7 @@ internal fun curveDimensions(
         val center = if (sameVertices) circle?.center else null
         val outward = (middle - (center ?: visibleCenter(visible, closed))).normalized()
         val length = circle?.arcLength(samples) ?: savedArc?.second ?: curve.computedCm
-        CurveDimension(middle, outward, circle?.radius ?: savedArc?.first, length)
+        CurveDimension(middle, outward, circle?.radius ?: savedArc?.first, length, visiblePoints = visible, edgeStart = curve.from)
     }
 }
 
